@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: rock-head
+    runtime: node
+    buildCommand: npm run install:all && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
