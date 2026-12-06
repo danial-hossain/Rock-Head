@@ -78,13 +78,13 @@ export default function App() {
     on('room', (d) => setRoom(d));
     on('started', (d) => {
       clearLater();
-      animRef.current = { mode: 'idle' };
+      animRef.current = { mode: 'idle', gmode: d.state?.mode };
       setRoom(d);
       setG({ shown: d.state, turn: null, locked: [false, false], myPick: null, banner: null, toss: null, over: null, rematch: [] });
       setScreen('game');
     });
     on('turn', (d) => {
-      animRef.current = { mode: 'idle' };
+      animRef.current = { mode: 'idle', gmode: d.state?.mode };
       setG((s) => s && ({
         ...s, shown: d.state, locked: [false, false], myPick: null, banner: null, toss: null, over: null,
         turn: { kind: d.kind, phase: d.phase, chooser: d.chooser, ms: d.ms, deadlineAt: Date.now() + d.ms },
@@ -97,7 +97,7 @@ export default function App() {
     });
     on('reveal', (d) => {
       const { result, state } = d;
-      animRef.current = { mode: 'reveal', start: performance.now(), picks: result.picks, gmode: state.mode, impacted: false };
+      animRef.current = { mode: 'reveal', start: performance.now(), picks: result.picks, me: sideRef.current, gmode: state.mode, impacted: false };
       upd({ turn: null });
       // after the clash + gesture snap, show the outcome
       later(1500, () => {
