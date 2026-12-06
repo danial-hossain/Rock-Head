@@ -183,7 +183,7 @@ export default function App() {
       {screen === 'game' && g && (
         <>
           <div className="scene">
-            <HandsScene anim={animRef} onImpact={() => sfx.thud()} />
+            <HandsScene anim={animRef} onImpact={(kind) => (kind === 'pump' ? sfx.click() : sfx.thud())} />
           </div>
           <GameHud
             g={g} side={side} me={me} opp={opp} secs={secs} left={left}
