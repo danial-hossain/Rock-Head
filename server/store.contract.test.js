@@ -15,6 +15,8 @@ for (const [name, make] of stores) {
     const s = await make();
     const u = await s.createUser({ username: `Aria_${suffix}`, passHash: 'h', salt: 's' });
     assert.ok(u.id); assert.equal(u.games, 0);
+    assert.equal(u.games_cricket, 0); assert.equal(u.wins_cricket, 0);
+    assert.equal(u.games_rps, 0); assert.equal(u.wins_rps, 0);
     await assert.rejects(s.createUser({ username: `aria_${suffix}`, passHash: 'h', salt: 's' }), TakenError);
     const f = await s.findUserByName(`ARIA_${suffix}`);
     assert.equal(f.id, u.id); assert.equal(f.passHash, 'h'); assert.equal(f.salt, 's');
@@ -23,10 +25,35 @@ for (const [name, make] of stores) {
     assert.equal((await s.userBySession(`tok_${suffix}`)).id, u.id);
     await s.deleteSession(`tok_${suffix}`);
     assert.equal(await s.userBySession(`tok_${suffix}`), null);
-    await s.recordResult(u.id, true);
-    const r = await s.recordResult(u.id, false);
+
+    await s.recordResult(u.id, true, 'cricket');
+    const r = await s.recordResult(u.id, false, 'cricket');
     assert.equal(r.games, 2); assert.equal(r.wins, 1);
-    assert.equal((await s.findUserById(u.id)).games, 2);
+    assert.equal(r.games_cricket, 2); assert.equal(r.wins_cricket, 1);
+    assert.equal(r.games_rps, 0); assert.equal(r.wins_rps, 0);
+
+    const r2 = await s.recordResult(u.id, true, 'rps');
+    assert.equal(r2.games, 3); assert.equal(r2.wins, 2);
+    assert.equal(r2.games_cricket, 2); assert.equal(r2.wins_cricket, 1);
+    assert.equal(r2.games_rps, 1); assert.equal(r2.wins_rps, 1);
+
+    const fetched = await s.findUserById(u.id);
+    assert.equal(fetched.games, 3);
+    assert.equal(fetched.games_cricket, 2);
+    assert.equal(fetched.games_rps, 1);
+
+    const u2 = await s.createUser({ username: `Bela_${suffix}`, passHash: 'h', salt: 's' });
+    await s.recordResult(u2.id, true, 'rps');
+    await s.recordResult(u2.id, true, 'rps');
+    const topCricket = await s.topPlayers('cricket', 10);
+    const topRps = await s.topPlayers('rps', 10);
+    assert.equal(topCricket.map((x) => x.id).includes(u.id), true);
+    assert.equal(topCricket.map((x) => x.id).includes(u2.id), false);
+    assert.equal(topRps[0].id, u2.id);
+    assert.equal(topRps[0].wins, 2);
+    assert.equal(topRps[0].games, 2);
+    assert.equal(topRps[1].id, u.id);
+    assert.equal(topRps[1].wins, 1);
   });
 
   test(`[${name}] friendships`, async () => {

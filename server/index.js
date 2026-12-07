@@ -35,8 +35,9 @@ console.log(`Google sign-in: ${googleClientId ? 'on' : 'off'}`);
 
 app.get('/healthz', (_req, res) => res.json({ ok: true, store: store.kind }));
 app.get('/api/config', (_req, res) => res.json({ googleClientId: googleClientId || null }));
-app.get('/api/leaderboard', async (_req, res) => {
-  try { res.json({ players: await store.topPlayers(10) }); } catch { res.status(500).json({ players: [] }); }
+app.get('/api/leaderboard', async (req, res) => {
+  const mode = req.query.mode === 'rps' ? 'rps' : 'cricket';
+  try { res.json({ mode, players: await store.topPlayers(mode, 10) }); } catch { res.status(500).json({ mode, players: [] }); }
 });
 
 // players online now, pushed to everyone (at most once a second)
@@ -70,6 +71,11 @@ io.on('connection', (socket) => {
   socket.on('rematch', () => room()?.voteRematch(socket));
   socket.on('leave', () => lobby.detach(socket));
   socket.on('disconnect', () => lobby.detach(socket));
+  socket.on('sync', () => {
+    const r = room();
+    if (!r) return socket.emit('synced', { inRoom: false });
+    socket.emit('synced', { inRoom: true, room: r.roomInfo(), side: r.sideOf(socket), state: r.match?.snapshot() ?? null });
+  });
 });
 
 const PORT = process.env.PORT || 3001;

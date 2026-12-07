@@ -133,7 +133,7 @@ test('invites: need a lobby room and an accepted, online friend', async () => {
 });
 
 test('match results update games/wins for logged-in players', async () => {
-  const { io, social, mk, store } = setup();
+  const { io, social, mk } = setup();
   const lobby = new Lobby(io, { onMatchOver: (r, w) => social.onMatchOver(r, w) });
   const a = mk();
   await reg(a, 'winner');
@@ -141,9 +141,31 @@ test('match results update games/wins for logged-in players', async () => {
   const room = a.data.room;
   await social.onMatchOver(room, 0);
   assert.equal(a.events('me').at(-1).wins, 1);
+  assert.equal(a.events('me').at(-1).wins_rps, 1);
+  assert.equal(a.events('me').at(-1).wins_cricket, 0);
   await social.onMatchOver(room, 1);
   const me = a.events('me').at(-1);
   assert.equal(me.games, 2); assert.equal(me.wins, 1);
+  assert.equal(me.games_rps, 2); assert.equal(me.wins_rps, 1);
+  assert.equal(me.games_cricket, 0);
+  room.close();
+});
+
+test('cricket match increments only cricket stats, not rps', async () => {
+  const { io, social, mk, store } = setup();
+  const lobby = new Lobby(io, { onMatchOver: (r, w) => social.onMatchOver(r, w) });
+  const a = mk();
+  await reg(a, 'cricketer');
+  lobby.bot(a, { name: 'c', mode: 'cricket', format: 'o1' });
+  const room = a.data.room;
+  await social.onMatchOver(room, 0);
+  const me = a.events('me').at(-1);
+  assert.equal(me.games_cricket, 1);
+  assert.equal(me.wins_cricket, 1);
+  assert.equal(me.games_rps, 0);
+  assert.equal(me.wins_rps, 0);
+  assert.equal((await store.topPlayers('cricket', 10)).length, 1);
+  assert.equal((await store.topPlayers('rps', 10)).length, 0);
   room.close();
 });
 
@@ -173,7 +195,7 @@ test('Google sign-in creates one account per Google user, cannot be used with a 
   const e = mk();
   await e.fire('auth:login', { username: 'Danial', password: 'anything' }); // no password on Google accounts
   assert.equal(e.events('auth:error').length, 1);
-  await store.recordResult(u2.id, true);
-  const top = await store.topPlayers(10);
+  await store.recordResult(u2.id, true, 'cricket');
+  const top = await store.topPlayers('cricket', 10);
   assert.equal(top[0].id, u2.id); assert.equal(top.length, 1);
 });

@@ -82,7 +82,8 @@ export class Social {
     const u = await this.store.findUserByName(String(username ?? '').trim());
     const ok = u && u.passHash && u.salt && crypto.timingSafeEqual(Buffer.from(await scrypt(String(password ?? ''), u.salt), 'hex'), Buffer.from(u.passHash, 'hex'));
     if (!ok) return socket.emit('auth:error', 'ইউজারনেম বা পাসওয়ার্ড ঠিক নয়');
-    await this.start(socket, { id: u.id, username: u.username, games: u.games, wins: u.wins });
+    const { passHash: _ph, salt: _s, ...pubUser } = u;
+    await this.start(socket, pubUser);
   }
 
   // Google Identity Services ID token -> find or create the account
@@ -230,7 +231,7 @@ export class Social {
       const uid = p.socket?.data?.user?.id;
       if (!uid) return;
       jobs.push(
-        this.store.recordResult(uid, winner === side).then((u) => {
+        this.store.recordResult(uid, winner === side, room.mode).then((u) => {
           if (u) for (const s of this.online.get(uid) ?? []) s.emit('me', u);
         }),
       );
