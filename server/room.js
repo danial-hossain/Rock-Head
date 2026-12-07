@@ -12,7 +12,7 @@ export const cleanName = (n, fallback = 'প্লেয়ার') => {
 };
 
 export class Room {
-  constructor(io, code, { mode = 'cricket', format, onClose } = {}) {
+  constructor(io, code, { mode = 'cricket', format, onClose, hooks } = {}) {
     this.io = io;
     this.code = code;
     this.mode = mode === 'rps' ? 'rps' : 'cricket';
@@ -23,6 +23,7 @@ export class Room {
     this.timers = new Set();
     this.rematch = new Set();
     this.onClose = onClose;
+    this.hooks = hooks;
     this.closed = false;
   }
 
@@ -47,7 +48,7 @@ export class Room {
   // ---------- membership ----------
   addHuman(socket, name) {
     if (this.full || this.status !== 'lobby') return false;
-    this.players.push({ socket, name: cleanName(name), bot: false });
+    this.players.push({ socket, name: socket.data.user?.username ?? cleanName(name), bot: false });
     socket.join(this.code);
     socket.data.room = this;
     socket.emit('joined', { ...this.roomInfo(), side: this.players.length - 1 });
@@ -149,6 +150,7 @@ export class Room {
       if (m.phase === 'over') {
         this.status = 'ended';
         this.emit('over', { state, winner: m.winner });
+        Promise.resolve(this.hooks?.onMatchOver?.(this, m.winner)).catch((e) => console.error('onMatchOver', e));
       } else this.beginTurn();
     });
   }
@@ -165,8 +167,9 @@ export class Room {
 }
 
 export class Lobby {
-  constructor(io) {
+  constructor(io, hooks) {
     this.io = io;
+    this.hooks = hooks;
     this.rooms = new Map();
     this.queues = new Map(); // "mode:format" -> [{socket,name}]
   }
@@ -177,7 +180,7 @@ export class Lobby {
     }
   }
   createRoom(opts) {
-    const room = new Room(this.io, this.newCode(), { ...opts, onClose: (r) => this.rooms.delete(r.code) });
+    const room = new Room(this.io, this.newCode(), { ...opts, hooks: this.hooks, onClose: (r) => this.rooms.delete(r.code) });
     this.rooms.set(room.code, room);
     return room;
   }
