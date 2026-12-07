@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { RankBadge, toBn } from './rank.jsx';
 
-export default function Leaderboard({ me, onOpenProfile }) {
+export default function Leaderboard({ me, onOpenProfile, overlay = false, onClose }) {
   const [tab, setTab] = useState('cricket');
   const [rows, setRows] = useState([]);
   const [offset, setOffset] = useState(0);
@@ -60,8 +60,11 @@ export default function Leaderboard({ me, onOpenProfile }) {
   };
 
   return (
-    <section className="page-section leaderboard-page">
-      <header className="section-heading"><div><p className="eyebrow">GLOBAL RANKINGS</p><h2>লিডারবোর্ড</h2></div></header>
+    <div className={overlay ? 'modal leaderboard-modal' : undefined} onClick={overlay ? onClose : undefined}>
+    <section className={`page-section leaderboard-page ${overlay ? 'lb-overlay' : ''}`} onClick={overlay ? (e) => e.stopPropagation() : undefined}>
+      <header className="section-heading"><div><p className="eyebrow">GLOBAL RANKINGS</p><h2>লিডারবোর্ড</h2></div>
+        {overlay && <button className="icon" type="button" onClick={onClose} aria-label="বন্ধ">✕</button>}
+      </header>
       <div className="seg lb-tabs">
         <button type="button" className={tab === 'cricket' ? 'on' : ''} onClick={() => setTab('cricket')}>হ্যান্ড ক্রিকেট</button>
         <button type="button" className={tab === 'rps' ? 'on' : ''} onClick={() => setTab('rps')}>রক পেপার সিজার</button>
@@ -89,5 +92,6 @@ export default function Leaderboard({ me, onOpenProfile }) {
       {me && <div className="lb-pinned">তোমার র‍্যাংক: <b>{myRank?.rank ? `#${toBn(myRank.rank)}` : 'এখনো তালিকায় নেই'}</b></div>}
       <p className="muted small">র‍্যাংক ট্রফির ভিত্তিতে নির্ধারিত।</p>
     </section>
+    </div>
   );
 }

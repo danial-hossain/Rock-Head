@@ -27,13 +27,18 @@ const RPS_NAME = { R: 'রক', P: 'পেপার', S: 'সিজার' };
 
 const saved = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
+const routeFromLocation = () => {
+  const hash = window.location.hash.slice(1);
+  const query = new URLSearchParams(window.location.search).get('page');
+  const route = hash || query || 'play';
+  return ['play', 'profile', 'friends', 'clan', 'leaderboard', 'settings'].includes(route) ? route : 'play';
+};
 
 const defaultFormat = (mode) => (mode === 'rps' ? 'b3' : 'o2');
 const oversText = (balls) => `${Math.floor(balls / 6)}.${balls % 6}`;
 const detectMobile = () => typeof window !== 'undefined' && (
   window.matchMedia?.('(pointer: coarse)')?.matches ||
-  Math.min(window.innerWidth, window.innerHeight) < 768 ||
-  (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4)
+  Math.min(window.innerWidth, window.innerHeight) < 768
 );
 
 function useCountdown(deadlineAt) {
@@ -66,10 +71,7 @@ export default function App() {
   const [authOpen, setAuthOpen] = useState(false);
   const [friendsOpen, setFriendsOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(detectMobile);
-  const [page, setPage] = useState(() => {
-    const route = window.location.hash.slice(1);
-    return ['play', 'profile', 'friends', 'clan', 'leaderboard', 'settings'].includes(route) ? route : 'play';
-  });
+  const [page, setPage] = useState(routeFromLocation);
   const [profileTarget, setProfileTarget] = useState(null);
   const [clanTarget, setClanTarget] = useState(null);
   const [dmTarget, setDmTarget] = useState(null);
@@ -90,12 +92,13 @@ export default function App() {
 
   useEffect(() => {
     const syncRoute = () => {
-      const route = window.location.hash.slice(1);
-      setPage(['play', 'profile', 'friends', 'clan', 'leaderboard', 'settings'].includes(route) ? route : 'play');
+      setPage(routeFromLocation());
     };
     window.addEventListener('hashchange', syncRoute);
     window.addEventListener('popstate', syncRoute);
-    if (!window.location.hash) window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#play`);
+    if (!window.location.hash && !new URLSearchParams(window.location.search).has('page')) {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#play`);
+    }
     return () => {
       window.removeEventListener('hashchange', syncRoute);
       window.removeEventListener('popstate', syncRoute);
@@ -104,7 +107,7 @@ export default function App() {
 
   const navigate = useCallback((route) => {
     const next = `#${route}`;
-    if (window.location.hash !== next) window.history.pushState(null, '', next);
+    if (window.location.hash !== next) window.history.pushState(null, '', `${window.location.pathname}${window.location.search}${next}`);
     setPage(route);
   }, []);
   const clearLater = useCallback(() => { timers.current.forEach(clearTimeout); timers.current = []; }, []);
@@ -337,8 +340,8 @@ export default function App() {
       {screen === 'home' && (
         <Home
           msg={msg} setMsg={setMsg} user={soc.user} social={soc.social} online={online} connected={connected}
-          isMobile={isMobile} modalOpen={authOpen || friendsOpen}
-          openAuth={() => { soc.setAuthError(''); setAuthOpen(true); }} openFriends={() => setFriendsOpen(true)}
+          isMobile={isMobile}
+          openAuth={() => { soc.setAuthError(''); setAuthOpen(true); }}
           google={soc.google} logout={soc.logout}
           musicOn={musicOn} toggleMusic={toggleMusic} muted={muted} toggleMute={toggleMute}
           page={page} navigate={navigate} unread={soc.unread} totalUnread={soc.totalUnread}
@@ -442,33 +445,6 @@ function useDemoAnim(enabled) {
   return anim;
 }
 
-const NAV_ITEMS = [
-  ['play', 'খেলো', 'play'],
-  ['profile', 'প্রোফাইল', 'profile'],
-  ['friends', 'বন্ধু', 'friends'],
-  ['clan', 'ক্ল্যান', 'clan'],
-  ['leaderboard', 'র‍্যাংক', 'leaderboard'],
-  ['settings', 'সেটিংস', 'settings'],
-];
-
-function ShellNav({ page, navigate, user, unread, pending }) {
-  return (
-    <nav className="shell-nav" aria-label="প্রধান নেভিগেশন">
-      {NAV_ITEMS.map(([route, label, icon]) => {
-        const locked = !user && ['profile', 'friends', 'clan'].includes(route);
-        const badge = route === 'friends' ? Number(unread || 0) + Number(pending || 0) : 0;
-        return (
-          <button key={route} type="button" className={`nav-item ${page === route ? 'active' : ''}`} onClick={() => navigate(route)} aria-current={page === route ? 'page' : undefined}>
-            <span className="nav-glyph"><GameIcon name={icon} /></span>
-            <span>{label}{locked && <small className="locked-label">লক</small>}</span>
-            {badge > 0 && <i className="nav-badge">{toBn(badge)}</i>}
-          </button>
-        );
-      })}
-    </nav>
-  );
-}
-
 function GameIcon({ name }) {
   const paths = {
     play: <><path d="m9 6 10 6-10 6z" /><circle cx="12" cy="12" r="9" /></>,
@@ -488,7 +464,7 @@ function GameIcon({ name }) {
 
 function SignInPrompt({ onSignIn, title }) {
   return (
-    <section className="page-section sign-in-prompt">
+    <section className="card sign-in-prompt">
       <div className="prompt-mark"><GameIcon name="profile" /></div>
       <p className="eyebrow">ACCOUNT REQUIRED</p>
       <h2>{title} ব্যবহার করতে সাইন ইন করো</h2>
@@ -505,7 +481,6 @@ function SettingsPage({ musicOn, toggleMusic, muted, toggleMute, graphics, setGr
   };
   return (
     <section className="page-section settings-page">
-      <header className="section-heading"><div><p className="eyebrow">PREFERENCES</p><h2>সেটিংস</h2></div></header>
       <div className="setting-card"><div><b>ব্যাকগ্রাউন্ড মিউজিক</b><small>মেনু ও ম্যাচের মিউজিক</small></div><button className={`switch ${musicOn ? 'on' : ''}`} onClick={toggleMusic} aria-pressed={musicOn}>{musicOn ? 'চালু' : 'বন্ধ'}</button></div>
       <div className="setting-card"><div><b>সাউন্ড ইফেক্ট</b><small>ম্যাচের শব্দ</small></div><button className={`switch ${!muted ? 'on' : ''}`} onClick={toggleMute} aria-pressed={!muted}>{muted ? 'বন্ধ' : 'চালু'}</button></div>
       <div className="setting-card graphics-setting"><div><b>গ্রাফিক্স</b><small>ফোনে ভালো পারফরম্যান্সের জন্য Auto প্রস্তাবিত</small></div>
@@ -534,29 +509,29 @@ function Help({ onClose }) {
 }
 
 function HomeFallback() {
-  return (
-    <div className="h-fallback" aria-hidden="true">
-      <span className="hf h0">✊</span>
-      <span className="hf h1">✋</span>
-      <span className="hf h2">✌️</span>
-      <span className="hf h3">🏏</span>
-    </div>
-  );
+  return <div className="h-fallback" aria-hidden="true" />;
 }
 
 function Home({
-  msg, setMsg, user, social, online, connected, isMobile, modalOpen, openAuth, openFriends,
+  msg, setMsg, user, social, online, connected, isMobile, openAuth,
   google, logout, musicOn, toggleMusic, muted, toggleMute, page, navigate, unread, totalUnread, graphics, setGraphics,
   profileTarget, setProfileTarget, clanTarget, setClanTarget, dmTarget, setDmTarget, blockedIds,
 }) {
   const [name, setName] = useState(saved('rh_name', ''));
   const [mode, setMode] = useState('cricket');
   const [format, setFormat] = useState('o2');
+  const [helpOpen, setHelpOpen] = useState(false);
   const urlCode = new URLSearchParams(window.location.search).get('room') ?? '';
   const [code, setCode] = useState(urlCode.toUpperCase());
-  const demo = useDemoAnim(!isMobile && page === 'play');
+  const demo = useDemoAnim(!isMobile);
   const shown = user?.username ?? name;
   const pending = social.incoming.length;
+  const closeOverlay = () => {
+    setProfileTarget(null);
+    setClanTarget(null);
+    setDmTarget(null);
+    navigate('play');
+  };
 
   const go = (ev, extra = {}) => {
     sfx.unlock();
@@ -564,109 +539,118 @@ function Home({
     if (!user) save('rh_name', name);
     socket.emit(ev, { name: shown || 'প্লেয়ার', mode, format, ...extra });
   };
-  const shellNavigate = (route) => {
-    if (route === 'profile') setProfileTarget(null);
-    if (route === 'clan') setClanTarget(null);
-    navigate(route);
-  };
-
   return (
-    <div className="home2 app-shell">
+    <div className="home2">
       {isMobile ? (
         <HomeFallback />
       ) : (
         <div className="h-scene" aria-hidden="true">
           <Suspense fallback={<HomeFallback />}>
-            <HandsScene anim={demo} shift={-1.25} zoom={1.45} drift paused={modalOpen || page !== 'play'} quality={graphics} />
+            <HandsScene anim={demo} shift={-1.25} zoom={1.45} drift quality={graphics} />
           </Suspense>
         </div>
       )}
       <div className="h-shade" />
-      <aside className="nav-rail">
-        <button type="button" className="shell-brand" onClick={() => navigate('play')} aria-label="Rock-Head Play">RH</button>
-        <ShellNav page={page} navigate={shellNavigate} user={user} unread={totalUnread} pending={pending} />
-        <button type="button" className="rail-auth" onClick={user ? logout : openAuth}>{user ? 'লগআউট' : 'সাইন ইন'}</button>
-      </aside>
-      <header className="mobile-header">
-        <b>রক-হেড</b>
-        {user ? <button className="mini-profile" onClick={() => navigate('profile')}><span className="av on">{user.username[0].toUpperCase()}</span>{user.username}</button> : <button className="btn small" onClick={openAuth}>সাইন ইন</button>}
-      </header>
-      <main className={`workspace ${page === 'play' ? 'play-workspace' : ''}`}>
-        {page === 'play' && (
-          <section className="play-page">
-            <header className="play-heading">
-              <div><p className="eyebrow">হাতের খেলা · 3D মাল্টিপ্লেয়ার</p><h1 className="shell-logo">রক<span>-</span>হেড</h1></div>
-              <span className="online"><i />{connected && online > 0 ? `${toBn(online)} জন অনলাইন` : 'সার্ভার জাগছে…'}</span>
-            </header>
-            {msg && <div className="alert">{msg}</div>}
-            {!user ? (
-              <label className="fld">
-                <span>তোমার নাম</span>
-                <input placeholder="তোমার নাম লেখো (২–১৬ অক্ষর)" maxLength={16} value={name} onChange={(e) => setName(e.target.value)} />
-                <small>গেস্ট হিসেবে খেলছ · <button type="button" className="linkbtn inl" onClick={openAuth}>সাইন ইন করলে স্ট্যাটস সেভ হবে</button></small>
-              </label>
-            ) : <div className="who">খেলছ <b>{user.username}</b> হিসেবে · স্ট্যাটস সেভ হচ্ছে ✓</div>}
-            <div className="modes">
-              {['cricket', 'rps'].map((m) => (
-                <button key={m} className={`mode ${mode === m ? 'on' : ''}`} onClick={() => { setMode(m); setFormat(defaultFormat(m)); }}>
-                  <span className="mi">{m === 'cricket' ? <GameIcon name="cricket" /> : <GameIcon name="rps" />}</span>
-                  <b>{m === 'cricket' ? 'হ্যান্ড ক্রিকেট' : 'রক পেপার সিজার'}</b>
-                  <small>{m === 'cricket' ? 'Head-Tail · ব্যাট ও বল' : 'তালুতে ঠুকে রিভিল'}</small>
-                </button>
-              ))}
+      <main className="h-left">
+        <div className="home-heading">
+          <p className="kick">হাতের খেলা · 3D মাল্টিপ্লেয়ার</p>
+          <button className="home-logo-button" type="button" onClick={() => navigate('play')} aria-label="হোম">
+            <h1 className="h-logo">রক<span>-</span>হেড</h1>
+          </button>
+          <span className="online"><i />{connected && online > 0 ? `${toBn(online)} জন অনলাইন (তুমি সহ)` : 'সার্ভার জাগছে…'}</span>
+        </div>
+        <div className="h-chips">
+          {user ? (
+            <div className="uchip">
+              <span className="av on">{user.username[0].toUpperCase()}</span>
+              <button className="user-chip-info" type="button" onClick={() => { setProfileTarget(null); navigate('profile'); }}>
+                <span className="cn"><b>{user.username}</b><small>{statsLabel(user)}</small></span>
+              </button>
+              <button className="x" onClick={logout} title="লগআউট" aria-label="লগআউট">⎋</button>
             </div>
-            <label className="format-field"><span>ফরম্যাট</span><select value={format} onChange={(e) => setFormat(e.target.value)} aria-label="ফরম্যাট">
-              {FORMATS[mode].map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-            </select></label>
-            <button className="cta" onClick={() => go('random')}>দ্রুত খেলো<small>অনলাইনের র‍্যান্ডম খেলোয়াড়ের সাথে · সাথে সাথে শুরু</small></button>
-            <div className="divider"><span>অথবা</span></div>
-            <div className="grid2">
-              <button className="btn ghost2" onClick={() => go('create')}>নতুন রুম বানাও</button>
-              <button className="btn ghost2" onClick={() => go('bot')}>কম্পিউটারের সাথে</button>
-            </div>
-            <div className="join">
-              <input placeholder="রুম কোড (যেমন AB12)" maxLength={4} value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
-              <button className="btn ghost2" disabled={code.length < 4} onClick={() => go('join', { code })}>যোগ দাও</button>
-            </div>
-            {!user && <div className="h-google"><GoogleButton onCredential={google} width={300} /></div>}
-          </section>
-        )}
-        {page === 'leaderboard' && <Suspense fallback={<div className="state-box"><div className="spinner" /><p>লিডারবোর্ড লোড হচ্ছে…</p></div>}>
-          <Leaderboard me={user} onOpenProfile={(username) => { setProfileTarget(username); navigate('profile'); }} />
-        </Suspense>}
-        {page === 'profile' && (user ? (
-          <Suspense fallback={<div className="state-box"><div className="spinner" /><p>প্রোফাইল লোড হচ্ছে…</p></div>}>
-            <ProfileModal fullPage username={profileTarget || user.username} me={user} social={social} blockedIds={blockedIds}
-              onClose={() => { setProfileTarget(null); navigate('play'); }}
-              onOpenProfile={(username) => setProfileTarget(username)}
-              onOpenClan={(id) => { setClanTarget(id); navigate('clan'); }}
-              onOpenDm={(friend) => { setDmTarget(friend); navigate('friends'); }}
-              onLogout={logout} />
-          </Suspense>
-        ) : <SignInPrompt onSignIn={openAuth} title="প্রোফাইল" />)}
-        {page === 'friends' && (user ? (
-          <section className="page-section friends-page">
-            <header className="section-heading"><div><p className="eyebrow">YOUR COMMUNITY</p><h2>বন্ধুরা</h2></div></header>
-            <FriendsDrawer page social={social} unread={unread} onClose={() => navigate('play')} canInvite={false}
-              onOpenProfile={(username) => { setProfileTarget(username); navigate('profile'); }}
-              onOpenDm={(friend) => setDmTarget(friend)} />
-            {dmTarget && <DmPanel page friend={dmTarget} me={user} invite={null} onOpenProfile={(username) => { setProfileTarget(username); navigate('profile'); }} onClose={() => setDmTarget(null)} />}
-          </section>
-        ) : <SignInPrompt onSignIn={openAuth} title="বন্ধুরা ও সরাসরি মেসেজ" />)}
-        {page === 'clan' && (user ? (
-          <Suspense fallback={<div className="state-box"><div className="spinner" /><p>ক্ল্যান লোড হচ্ছে…</p></div>}>
-            <ClanView fullPage user={user} social={social} initialClanId={clanTarget} onClose={() => { setClanTarget(null); navigate('play'); }}
-              onOpenAuth={openAuth} onOpenProfile={(username) => { setProfileTarget(username); navigate('profile'); }} />
-          </Suspense>
-        ) : <SignInPrompt onSignIn={openAuth} title="ক্ল্যান" />)}
-        {page === 'settings' && <SettingsPage musicOn={musicOn} toggleMusic={toggleMusic} muted={muted} toggleMute={toggleMute} graphics={graphics} setGraphics={setGraphics} />}
+          ) : <button className="hchip g" onClick={openAuth}><span className="glogo">G</span> সাইন ইন</button>}
+          <button className="hchip" onClick={() => navigate('friends')}>👥 বন্ধু <span className="chip-count">({toBn(social.friends.filter((friend) => friend.online).length)}/{toBn(social.friends.length)})</span>{(pending + totalUnread) > 0 && <i className="dot">{toBn(pending + totalUnread)}</i>}</button>
+          <button className="hchip" onClick={() => { setClanTarget(null); navigate('clan'); }}>🛡 ক্লান</button>
+          <button className="hchip" onClick={() => navigate('leaderboard')}>🏆 র‍্যাংক</button>
+          {user && <button className="hchip" onClick={() => { setProfileTarget(null); navigate('profile'); }}>👤 প্রোফাইল</button>}
+        </div>
+        <section className="h-panel">
+          {msg && <div className="alert">{msg}</div>}
+          {!user ? (
+            <label className="fld">
+              <span>তোমার নাম</span>
+              <input placeholder="তোমার নাম লেখো (২–১৬ অক্ষর)" maxLength={16} value={name} onChange={(e) => setName(e.target.value)} />
+              <small>গেস্ট হিসেবে খেলছ · <button type="button" className="linkbtn inl" onClick={openAuth}>সাইন ইন করলে স্ট্যাটস সেভ হবে</button></small>
+            </label>
+          ) : <div className="who">খেলছ <b>{user.username}</b> হিসেবে · স্ট্যাটস সেভ হচ্ছে ✓</div>}
+          <div className="modes">
+            {['cricket', 'rps'].map((m) => (
+              <button key={m} className={`mode ${mode === m ? 'on' : ''}`} onClick={() => { setMode(m); setFormat(defaultFormat(m)); }}>
+                <span className="mi">{m === 'cricket' ? '🏏' : '✊'}</span>
+                <b>{m === 'cricket' ? 'হ্যান্ড ক্রিকেট' : 'রক পেপার সিজার'}</b>
+                <small>{m === 'cricket' ? 'Head-Tail · ব্যাট ও বল' : 'তালুতে ঠুকে রিভিল'}</small>
+              </button>
+            ))}
+          </div>
+          <label className="format-field"><span>ফরম্যাট</span><select value={format} onChange={(e) => setFormat(e.target.value)} aria-label="ফরম্যাট">
+            {FORMATS[mode].map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+          </select></label>
+          <button className="cta" onClick={() => go('random')}>দ্রুত খেলো<small>অনলাইনের র‍্যান্ডম খেলোয়াড়ের সাথে · সাথে সাথে শুরু</small></button>
+          <div className="divider"><span>অথবা</span></div>
+          <div className="grid2">
+            <button className="btn ghost2" onClick={() => go('create')}>👥 নতুন রুম বানাও</button>
+            <button className="btn ghost2" onClick={() => go('bot')}>🤖 কম্পিউটারের সাথে</button>
+          </div>
+          <div className="join">
+            <input placeholder="রুম কোড (যেমন AB12)" maxLength={4} value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
+            <button className="btn ghost2" disabled={code.length < 4} onClick={() => go('join', { code })}>যোগ দাও</button>
+          </div>
+          {!user && <div className="h-google"><GoogleButton onCredential={google} width={300} /></div>}
+        </section>
       </main>
-      <footer className="shell-tools">
+      <div className="h-tools">
         <button className={`icon ${musicOn ? 'lit' : ''}`} onClick={toggleMusic} title="মিউজিক" aria-label="মিউজিক"><GameIcon name="music" /></button>
         <button className="icon" onClick={toggleMute} title="সাউন্ড ইফেক্ট" aria-label="সাউন্ড ইফেক্ট"><GameIcon name={muted ? 'mute' : 'sound'} /></button>
         <button className="icon" onClick={() => navigate('settings')} title="সেটিংস" aria-label="সেটিংস"><GameIcon name="settings" /></button>
-      </footer>
-      <footer className="h-foot">© ২০২৬ Danial Hossain · 3D হাতের মডেল: WebXR generic-hand (MIT)</footer>
+        <button className="icon" onClick={() => setHelpOpen(true)} title="সাহায্য" aria-label="সাহায্য">?</button>
+      </div>
+      <footer className="h-foot">© ২০২৬ Danial Hossain · হাতের 3D মডেল: WebXR generic-hand (MIT)</footer>
+      {page === 'leaderboard' && <Suspense fallback={<div className="feature-loading"><div className="spinner" /><p>লিডারবোর্ড লোড হচ্ছে…</p></div>}>
+        <Leaderboard overlay me={user} onClose={closeOverlay} onOpenProfile={(username) => { setProfileTarget(username); navigate('profile'); }} />
+      </Suspense>}
+      {page === 'profile' && (user ? (
+        <Suspense fallback={<div className="modal"><div className="feature-loading"><div className="spinner" /><p>প্রোফাইল লোড হচ্ছে…</p></div></div>}>
+          <ProfileModal username={profileTarget || user.username} me={user} social={social} blockedIds={blockedIds}
+            onClose={closeOverlay}
+            onOpenProfile={(username) => setProfileTarget(username)}
+            onOpenClan={(id) => { setClanTarget(id); navigate('clan'); }}
+            onOpenDm={(friend) => { setDmTarget(friend); navigate('friends'); }}
+            onLogout={logout} />
+        </Suspense>
+      ) : <div className="modal" onClick={closeOverlay}><div onClick={(e) => e.stopPropagation()}><SignInPrompt onSignIn={openAuth} title="প্রোফাইল" /></div></div>)}
+      {page === 'friends' && (user ? (
+        <>
+          <FriendsDrawer social={social} unread={unread} onClose={closeOverlay} canInvite={false}
+            onOpenProfile={(username) => { setProfileTarget(username); navigate('profile'); }}
+            onOpenDm={(friend) => setDmTarget(friend)} />
+          {dmTarget && <div className="dm-overlay-wrap" onClick={() => setDmTarget(null)}>
+            <div onClick={(e) => e.stopPropagation()}>
+              <DmPanel friend={dmTarget} me={user} invite={null} onOpenProfile={(username) => { setProfileTarget(username); navigate('profile'); }} onClose={() => setDmTarget(null)} />
+            </div>
+          </div>}
+        </>
+      ) : <div className="modal" onClick={closeOverlay}><div onClick={(e) => e.stopPropagation()}><SignInPrompt onSignIn={openAuth} title="বন্ধুরা ও সরাসরি মেসেজ" /></div></div>)}
+      {page === 'clan' && (user ? (
+        <Suspense fallback={<div className="modal"><div className="feature-loading"><div className="spinner" /><p>ক্ল্যান লোড হচ্ছে…</p></div></div>}>
+          <ClanView user={user} social={social} initialClanId={clanTarget} onClose={closeOverlay}
+            onOpenAuth={openAuth} onOpenProfile={(username) => { setProfileTarget(username); navigate('profile'); }} />
+        </Suspense>
+      ) : <div className="modal" onClick={closeOverlay}><div onClick={(e) => e.stopPropagation()}><SignInPrompt onSignIn={openAuth} title="ক্ল্যান" /></div></div>)}
+      {page === 'settings' && <div className="modal" onClick={closeOverlay}><section className="card settings-overlay" onClick={(e) => e.stopPropagation()}>
+        <div className="drawer-head"><h3>সেটিংস</h3><button className="icon" onClick={closeOverlay} aria-label="বন্ধ">✕</button></div>
+        <SettingsPage musicOn={musicOn} toggleMusic={toggleMusic} muted={muted} toggleMute={toggleMute} graphics={graphics} setGraphics={setGraphics} />
+      </section></div>}
+      {helpOpen && <Help onClose={() => setHelpOpen(false)} />}
     </div>
   );
 }
