@@ -521,19 +521,24 @@ function Impact({ impactRef }) {
 // ---------------------------------------------------------------------------
 // Adaptive DPR: automatically lowers pixel ratio on struggling phones
 // ---------------------------------------------------------------------------
-function AdaptiveDpr({ mobile }) {
+function AdaptiveDpr({ mobile, quality }) {
   const { gl } = useThree();
+  const capFor = () => {
+    if (quality === 'low') return mobile ? 1 : 1.25;
+    if (quality === 'high') return mobile ? 1.5 : 2;
+    return mobile ? 1.35 : 1.75;
+  };
   const st = useRef({
-    dpr: Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, mobile ? 1.5 : 2),
+    dpr: Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, capFor()),
     slow: 0,
     fast: 0,
     lastChange: 0,
   });
   useEffect(() => {
-    const target = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2);
+    const target = Math.min(window.devicePixelRatio || 1, capFor());
     st.current.dpr = target;
     gl.setPixelRatio(target);
-  }, [gl, mobile]);
+  }, [gl, mobile, quality]);
   useFrame((_, dt) => {
     const s = st.current;
     const now = performance.now();
@@ -549,7 +554,7 @@ function AdaptiveDpr({ mobile }) {
     } else if (dt < 0.019) { // > ~52 fps
       s.fast += 1;
       s.slow = 0;
-      const cap = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2);
+      const cap = Math.min(window.devicePixelRatio || 1, capFor());
       if (s.fast >= 90 && now - s.lastChange > 4000 && s.dpr < cap) {
         s.dpr = Math.min(cap, +(s.dpr + 0.15).toFixed(2));
         gl.setPixelRatio(s.dpr);
@@ -715,7 +720,7 @@ function Env() {
   return null;
 }
 
-export default function HandsScene({ anim, onImpact, shift = 0, drift = false, zoom = 1, paused = false }) {
+export default function HandsScene({ anim, onImpact, shift = 0, drift = false, zoom = 1, paused = false, quality = 'auto' }) {
   const [mobile, setMobile] = useState(detectMobile);
   const [hidden, setHidden] = useState(() => typeof document !== 'undefined' && document.hidden);
 
@@ -732,8 +737,8 @@ export default function HandsScene({ anim, onImpact, shift = 0, drift = false, z
 
   return (
     <Canvas
-      shadows={!mobile}
-      dpr={mobile ? [1, 1.5] : [1, 2]}
+      shadows={!mobile && quality !== 'low'}
+      dpr={quality === 'low' ? 1 : mobile ? [1, 1.5] : [1, 2]}
       frameloop={hidden || paused ? 'never' : 'always'}
       gl={{ antialias: !mobile, powerPreference: 'high-performance', stencil: false }}
       camera={{ fov: 40, near: 0.1, far: 90, position: [0, 2.1, 6.4] }}
@@ -744,7 +749,7 @@ export default function HandsScene({ anim, onImpact, shift = 0, drift = false, z
       }}
     >
       <CameraRig shift={shift} drift={drift} zoom={zoom} />
-      <AdaptiveDpr mobile={mobile} />
+      <AdaptiveDpr mobile={mobile} quality={quality} />
       {!mobile && <Env />}
       <ambientLight intensity={mobile ? 0.48 : 0.25} />
       <hemisphereLight args={['#fff4e5', '#6b5a48', mobile ? 0.85 : 0.45]} />

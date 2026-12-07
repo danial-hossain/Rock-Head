@@ -29,10 +29,13 @@ export default function ProfileModal({
   onOpenDm,
   onChallenge,
   onLogout,
+  fullPage = false,
 }) {
   const [profile, setProfile] = useState(null);
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [retry, setRetry] = useState(0);
   const [expandedId, setExpandedId] = useState(null);
   const [editing, setEditing] = useState(false);
   const [bio, setBio] = useState('');
@@ -40,11 +43,18 @@ export default function ProfileModal({
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    setLoadError('');
     setExpandedId(null);
     setEditing(false);
     Promise.all([
-      fetch(`/api/profile/${encodeURIComponent(username)}`).then((r) => (r.ok ? r.json() : null)),
-      fetch(`/api/history/${encodeURIComponent(username)}?limit=20`).then((r) => (r.ok ? r.json() : { history: [] })),
+      fetch(`/api/profile/${encodeURIComponent(username)}`).then((r) => {
+        if (!r.ok) throw new Error('profile');
+        return r.json();
+      }),
+      fetch(`/api/history/${encodeURIComponent(username)}?limit=20`).then((r) => {
+        if (!r.ok) throw new Error('history');
+        return r.json();
+      }),
     ])
       .then(([p, h]) => {
         if (!alive) return;
@@ -53,9 +63,9 @@ export default function ProfileModal({
         setHistory(h?.history ?? []);
         setLoading(false);
       })
-      .catch(() => { if (alive) setLoading(false); });
+      .catch(() => { if (alive) { setLoadError('প্রোফাইল বা ম্যাচের ইতিহাস লোড করা যায়নি। আবার চেষ্টা করো।'); setLoading(false); } });
     return () => { alive = false; };
-  }, [username]);
+  }, [username, retry]);
 
   const isMe = me && profile && me.id === profile.id;
   const isFriend = Boolean(profile && social?.friends?.some((f) => f.id === profile.id));
@@ -75,17 +85,18 @@ export default function ProfileModal({
   };
 
   return (
-    <div className="modal" onClick={onClose}>
-      <div className="card prof-modal" onClick={(e) => e.stopPropagation()}>
+    <div className={fullPage ? 'profile-page' : 'modal'} onClick={fullPage ? undefined : onClose}>
+      <div className={`card prof-modal ${fullPage ? 'profile-card-page' : ''}`} onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <h3>প্রোফাইল</h3>
           <button type="button" className="icon" onClick={onClose}>✕</button>
         </div>
 
-        {loading && <div className="spinner" style={{ margin: '24px auto' }} />}
-        {!loading && !profile && <p className="muted">খেলোয়াড় খুঁজে পাওয়া যায়নি।</p>}
+        {loading && <div className="state-box"><div className="spinner" /><p>প্রোফাইল ও ম্যাচের ইতিহাস লোড হচ্ছে…</p></div>}
+        {!loading && loadError && <div className="state-box error-state"><p>{loadError}</p><button className="btn small ghost" onClick={() => { setLoading(true); setRetry((n) => n + 1); }}>আবার চেষ্টা</button></div>}
+        {!loading && !loadError && !profile && <p className="muted">খেলোয়াড় খুঁজে পাওয়া যায়নি।</p>}
 
-        {!loading && profile && (
+        {!loading && !loadError && profile && (
           <>
             <div className="prof-head">
               <span className={`av lg ${profile.online ? 'on' : ''}`}>{profile.username[0].toUpperCase()}</span>

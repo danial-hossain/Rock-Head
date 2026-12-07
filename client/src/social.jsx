@@ -142,6 +142,7 @@ export function AuthModal({ onClose, submit, google, error, busy }) {
 export function DmPanel({
   friend,
   me,
+  page = false,
   invite,
   onAcceptInvite,
   onDismissInvite,
@@ -206,7 +207,7 @@ export function DmPanel({
   const myInvite = invite && Number(invite.from?.id) === Number(friend.id) ? invite : null;
 
   return (
-    <div className="dm-dock" onClick={(e) => e.stopPropagation()}>
+    <div className={`dm-dock ${page ? 'page-dm' : ''}`} onClick={(e) => e.stopPropagation()}>
       <ChatPanel
         title={friend.username}
         subtitle={friend.busy ? 'খেলছে' : friend.online ? 'অনলাইন' : 'অফলাইন'}
@@ -243,6 +244,7 @@ export function DmPanel({
 export function FriendsDrawer({
   social,
   unread = {},
+  page = false,
   onClose,
   canInvite,
   onOpenProfile,
@@ -258,8 +260,8 @@ export function FriendsDrawer({
   const { friends, incoming, outgoing } = social;
   const sorted = [...friends].sort((a, b) => (unread[b.id] || 0) - (unread[a.id] || 0) || Number(b.online) - Number(a.online) || a.username.localeCompare(b.username));
   return (
-    <div className="drawer-wrap" onClick={onClose}>
-      <aside className="drawer" onClick={(e) => e.stopPropagation()}>
+    <div className={`drawer-wrap ${page ? 'friends-page-wrap' : ''}`} onClick={page ? undefined : onClose}>
+      <aside className={`drawer ${page ? 'friends-page-drawer' : ''}`} onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <h3>বন্ধুরা</h3>
           <button className="icon" onClick={onClose}>✕</button>

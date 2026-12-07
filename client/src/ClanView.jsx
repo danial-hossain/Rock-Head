@@ -14,9 +14,12 @@ export default function ClanView({
   onOpenAuth,
   onOpenProfile,
   onReport,
+  fullPage = false,
 }) {
   const [viewClan, setViewClan] = useState(null);
-  const [clans, setClans] = useState([]);
+  const [clans, setClans] = useState(null);
+  const [clanLoading, setClanLoading] = useState(true);
+  const [clanError, setClanError] = useState('');
   const [messages, setMessages] = useState([]);
   const [tab, setTab] = useState(user?.clan || initialClanId ? 'members' : 'browse');
   const [query, setQuery] = useState('');
@@ -35,12 +38,13 @@ export default function ClanView({
 
   useEffect(() => {
     if (!user) return undefined;
-    const onInfo = ({ clan }) => setViewClan(clan);
+    const onInfo = ({ clan }) => { setViewClan(clan); setClanLoading(false); setClanError(''); };
     const onUpdated = (clan) => {
+      setClanLoading(false);
       if (!clan && viewClan?.id === user.clan?.id) setViewClan(null);
       else if (clan) setViewClan((cur) => (!cur || cur.id === clan.id || initialClanId === null ? clan : cur));
     };
-    const onList = ({ clans: list }) => setClans(list ?? []);
+    const onList = ({ clans: list }) => { setClans(list ?? []); setClanLoading(false); setClanError(''); };
     const onMsgs = ({ messages: ms }) => setMessages(ms ?? []);
     const onMsg = (m) => setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev.slice(-49), m]));
 
@@ -50,12 +54,17 @@ export default function ClanView({
     socket.on('clan:messages', onMsgs);
     socket.on('clan:message', onMsg);
 
-    if (initialClanId) socket.emit('clan:info', { clanId: initialClanId });
+    const onAck = (res) => {
+      if (res?.ok) return;
+      setClanLoading(false);
+      setClanError('ক্ল্যান লোড করা যায়নি। আবার চেষ্টা করো।');
+    };
+    if (initialClanId) socket.emit('clan:info', { clanId: initialClanId }, onAck);
     else if (user.clan) {
-      socket.emit('clan:info', {});
+      socket.emit('clan:info', {}, onAck);
       socket.emit('clan:messages');
     } else {
-      socket.emit('clan:list', {});
+      socket.emit('clan:list', {}, onAck);
     }
 
     return () => {
@@ -69,7 +78,7 @@ export default function ClanView({
 
   if (!user) {
     return (
-      <div className="modal" onClick={onClose}>
+      <div className={fullPage ? 'clan-page' : 'modal'} onClick={fullPage ? undefined : onClose}>
         <div className="card" onClick={(e) => e.stopPropagation()}>
           <div className="drawer-head"><h3>🛡️ ক্ল্যান</h3><button type="button" className="icon" onClick={onClose}>✕</button></div>
           <p className="muted">ক্ল্যান তৈরি করতে, যোগ দিতে এবং ক্ল্যান চ্যাট ব্যবহার করতে সাইন ইন করো।</p>
@@ -81,7 +90,29 @@ export default function ClanView({
 
   const search = (e) => {
     e?.preventDefault();
-    socket.emit('clan:search', { query, openOnly, maxMinTrophies: maxMin });
+    setClanLoading(true);
+    setClanError('');
+    socket.emit('clan:search', { query, openOnly, maxMinTrophies: maxMin }, (res) => {
+      if (!res?.ok) { setClanLoading(false); setClanError('ক্ল্যান খোঁজা যায়নি। আবার চেষ্টা করো।'); }
+    });
+  };
+
+  const loadClans = () => {
+    setTab('browse');
+    setClanLoading(true);
+    setClanError('');
+    socket.emit('clan:list', {}, (res) => {
+      if (!res?.ok) { setClanLoading(false); setClanError('ক্ল্যান লোড করা যায়নি। আবার চেষ্টা করো।'); }
+    });
+  };
+
+  const openClan = (clanId) => {
+    setTab('members');
+    setClanLoading(true);
+    setClanError('');
+    socket.emit('clan:info', { clanId }, (res) => {
+      if (!res?.ok) { setClanLoading(false); setClanError('ক্ল্যানের তথ্য লোড করা যায়নি। আবার চেষ্টা করো।'); }
+    });
   };
 
   const create = (e) => {
@@ -105,8 +136,8 @@ export default function ClanView({
   const isAdmin = myRole === 'leader' || myRole === 'co_leader';
 
   return (
-    <div className="modal" onClick={onClose}>
-      <div className="card clan-modal" onClick={(e) => e.stopPropagation()}>
+    <div className={fullPage ? 'clan-page' : 'modal'} onClick={fullPage ? undefined : onClose}>
+      <div className={`card clan-modal ${fullPage ? 'clan-card-page' : ''}`} onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <h3>🛡️ ক্ল্যান</h3>
           <div className="chat-actions">
@@ -127,11 +158,11 @@ export default function ClanView({
                   অনুরোধ {viewClan?.requests?.length ? `(${toBn(viewClan.requests.length)})` : ''}
                 </button>
               )}
-              <button type="button" className={tab === 'browse' ? 'on' : ''} onClick={() => { socket.emit('clan:list', {}); setTab('browse'); }}>খুঁজুন</button>
+              <button type="button" className={tab === 'browse' ? 'on' : ''} onClick={loadClans}>খুঁজুন</button>
             </>
           ) : (
             <>
-              <button type="button" className={tab === 'browse' ? 'on' : ''} onClick={() => { socket.emit('clan:list', {}); setTab('browse'); }}>খুঁজুন / টপ</button>
+              <button type="button" className={tab === 'browse' ? 'on' : ''} onClick={loadClans}>খুঁজুন / টপ</button>
               <button type="button" className={tab === 'create' ? 'on' : ''} onClick={() => setTab('create')}>নতুন ক্ল্যান</button>
               {viewClan && <button type="button" className={tab === 'members' ? 'on' : ''} onClick={() => setTab('members')}>দেখছি</button>}
             </>
@@ -139,6 +170,8 @@ export default function ClanView({
         </div>
 
         {/* MY CLAN OR VIEWED CLAN */}
+        {!viewClan && clanLoading && (tab === 'members' || tab === 'chat' || tab === 'requests') && <div className="state-box"><div className="spinner" /><p>ক্ল্যানের তথ্য লোড হচ্ছে…</p></div>}
+        {!viewClan && clanError && (tab === 'members' || tab === 'chat' || tab === 'requests') && <div className="state-box error-state"><p>{clanError}</p><button className="btn small ghost" onClick={() => openClan(initialClanId || user.clan?.id)}>আবার চেষ্টা</button></div>}
         {viewClan && (tab === 'members' || tab === 'chat' || tab === 'requests') && (
           <>
             <div className="clan-hero">
@@ -307,7 +340,7 @@ export default function ClanView({
             </form>
             <div className="clan-filters">
               <label className="chk">
-                <input type="checkbox" checked={openOnly} onChange={(e) => { setOpenOnly(e.target.checked); socket.emit('clan:search', { query, openOnly: e.target.checked, maxMinTrophies: maxMin }); }} />
+                <input type="checkbox" checked={openOnly} onChange={(e) => { setOpenOnly(e.target.checked); setClanLoading(true); setClanError(''); socket.emit('clan:search', { query, openOnly: e.target.checked, maxMinTrophies: maxMin }, (res) => { if (!res?.ok) { setClanLoading(false); setClanError('ক্ল্যান খোঁজা যায়নি। আবার চেষ্টা করো।'); } }); }} />
                 <span>শুধু ওপেন</span>
               </label>
               <input
@@ -321,9 +354,11 @@ export default function ClanView({
             </div>
 
             <div className="clan-members">
-              {clans.length === 0 && <p className="muted">কোনো ক্ল্যান পাওয়া যায়নি।</p>}
-              {clans.map((c, i) => (
-                <div key={c.id} className="frow" style={{ cursor: 'pointer' }} onClick={() => { socket.emit('clan:info', { clanId: c.id }); setTab('members'); }}>
+              {clanLoading && <div className="state-box"><div className="spinner" /><p>ক্ল্যান খোঁজা হচ্ছে…</p></div>}
+              {!clanLoading && clanError && <div className="state-box error-state"><p>{clanError}</p><button className="btn small ghost" onClick={loadClans}>আবার চেষ্টা</button></div>}
+              {!clanLoading && !clanError && (clans ?? []).length === 0 && <p className="muted">কোনো ক্ল্যান পাওয়া যায়নি।</p>}
+              {!clanLoading && !clanError && (clans ?? []).map((c, i) => (
+                <div key={c.id} className="frow" style={{ cursor: 'pointer' }} onClick={() => openClan(c.id)}>
                   <span className="rk">{toBn(i + 1)}</span>
                   <ClanBadge badge={c.badge} size="md" />
                   <div className="fi">
