@@ -1,0 +1,32 @@
+{
+  "name": "রক-হেড · Rock-Head 3D",
+  "short_name": "রক-হেড",
+  "description": "হ্যান্ড ক্রিকেট ও রক পেপার সিজার — 3D মাল্টিপ্লেয়ার গেম",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1020",
+  "theme_color": "#0f1624",
+  "lang": "bn",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

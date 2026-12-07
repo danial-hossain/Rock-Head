@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import HandsScene from './Hands.jsx';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { socket } from './net.js';
 import { sfx } from './sound.js';
 import { music } from './music.js';
 import { AuthModal, FriendsDrawer, GoogleButton, Toasts, useSocial } from './social.jsx';
+
+const HandsScene = lazy(() => import('./Hands.jsx'));
 
 const CRICKET_FORMATS = [
   ['o1', '১ ওভার (৬ বল)'],
@@ -25,6 +26,11 @@ const save = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore *
 
 const defaultFormat = (mode) => (mode === 'rps' ? 'b3' : 'o2');
 const oversText = (balls) => `${Math.floor(balls / 6)}.${balls % 6}`;
+const detectMobile = () => typeof window !== 'undefined' && (
+  window.matchMedia?.('(pointer: coarse)')?.matches ||
+  Math.min(window.innerWidth, window.innerHeight) < 768 ||
+  (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4)
+);
 
 function useCountdown(deadlineAt) {
   const [left, setLeft] = useState(0);
@@ -47,15 +53,20 @@ export default function App() {
   const [side, setSide] = useState(0);
   const [msg, setMsg] = useState('');
   const [connected, setConnected] = useState(socket.connected);
+  const [everConnected, setEverConnected] = useState(socket.connected);
   const [online, setOnline] = useState(0);
   const [g, setG] = useState(null);
   const [muted, setMuted] = useState(false);
-  const [musicOn, setMusicOn] = useState(saved('rh_music', '1') === '1');
+  const [musicOn, setMusicOn] = useState(saved('rh_music', '0') === '1');
   const [authOpen, setAuthOpen] = useState(false);
   const [friendsOpen, setFriendsOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(detectMobile);
   const soc = useSocial();
 
   const sideRef = useRef(0);
+  const screenRef = useRef('home');
+  screenRef.current = screen;
+  const everConnectedRef = useRef(socket.connected);
   const animRef = useRef({ mode: 'idle' });
   const timers = useRef([]);
   const lastTick = useRef(0);
@@ -72,12 +83,54 @@ export default function App() {
     setG(null); setRoom(null); setScreen('home'); setMsg(text);
   }, [clearLater]);
 
+  useEffect(() => {
+    const onResize = () => setIsMobile(detectMobile());
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Render free-plan cold-start wake-up ping when disconnected
+  useEffect(() => {
+    if (connected) return undefined;
+    const ping = () => fetch('/healthz', { cache: 'no-store' }).catch(() => {});
+    ping();
+    const id = setInterval(ping, 4500);
+    return () => clearInterval(id);
+  }, [connected]);
+
+  // Foreground recovery when returning from phone background
+  useEffect(() => {
+    const onVis = () => {
+      if (!document.hidden && !socket.connected) socket.connect();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+
   // ---------------- socket wiring ----------------
   useEffect(() => {
     const on = (ev, fn) => socket.on(ev, fn);
     const upd = (p) => setG((s) => (s ? { ...s, ...p } : s));
 
-    on('connect', () => setConnected(true));
+    on('connect', () => {
+      const wasConnected = everConnectedRef.current;
+      everConnectedRef.current = true;
+      setEverConnected(true);
+      setConnected(true);
+      if (wasConnected) {
+        soc.toast('আবার যুক্ত হয়েছে ✓', 'ok', { ms: 2500 });
+        if (screenRef.current !== 'home') socket.emit('sync');
+      }
+    });
+    on('synced', (d) => {
+      if (!d?.inRoom && screenRef.current !== 'home') {
+        toHome(screenRef.current === 'search' ? 'সংযোগ বিচ্ছিন্ন হয়েছিল, আবার চেষ্টা করো' : 'সংযোগ বিচ্ছিন্ন হওয়ায় রুম বন্ধ হয়েছে');
+      } else if (d?.inRoom && d.room) {
+        setRoom(d.room);
+        setSide(d.side);
+        sideRef.current = d.side;
+      }
+    });
     on('online', (n) => setOnline(Number(n) || 0));
     on('disconnect', () => setConnected(false));
     on('err', (t) => { setMsg(t); setScreen((s) => (s === 'search' ? 'home' : s)); });
@@ -153,9 +206,9 @@ export default function App() {
     });
     on('rematchVote', (d) => upd({ rematch: d.sides }));
     on('opponentLeft', () => toHome('প্রতিপক্ষ চলে গেছে'));
-    return () => ['connect', 'disconnect', 'err', 'searching', 'joined', 'room', 'started', 'turn', 'locked', 'called', 'chosen', 'reveal', 'over', 'rematchVote', 'opponentLeft', 'online']
+    return () => ['connect', 'synced', 'disconnect', 'err', 'searching', 'joined', 'room', 'started', 'turn', 'locked', 'called', 'chosen', 'reveal', 'over', 'rematchVote', 'opponentLeft', 'online']
       .forEach((e) => socket.off(e));
-  }, [later, clearLater, toHome]);
+  }, [later, clearLater, toHome, soc.toast]);
 
   // ---------------- actions ----------------
   const gRef = useRef(null);
@@ -210,11 +263,18 @@ export default function App() {
 
   return (
     <div className="app" onPointerDown={unlock}>
-      {!connected && <div className="toast">সার্ভারের সাথে সংযোগ হচ্ছে…</div>}
+      {!connected && (
+        <div className="toast cold">
+          <span className="mini-spin" aria-hidden="true" />
+          <span>{everConnected ? 'সংযোগ বিচ্ছিন্ন হয়েছে — আবার যুক্ত হচ্ছে…' : 'সার্ভার জাগছে…'}</span>
+        </div>
+      )}
       {screen === 'game' && g && (
         <>
           <div className="scene">
-            <HandsScene anim={animRef} onImpact={(kind) => (kind === 'pump' ? sfx.click() : sfx.thud())} />
+            <Suspense fallback={<div className="scene-load"><div className="spinner" /><span>৩ডি হাত তৈরি হচ্ছে…</span></div>}>
+              <HandsScene anim={animRef} onImpact={(kind) => (kind === 'pump' ? sfx.click() : sfx.thud())} paused={authOpen || friendsOpen} />
+            </Suspense>
           </div>
           <GameHud
             g={g} side={side} me={me} opp={opp} secs={secs} left={left}
@@ -242,7 +302,8 @@ export default function App() {
       )}
       {screen === 'home' && (
         <Home
-          msg={msg} setMsg={setMsg} user={soc.user} social={soc.social} online={online}
+          msg={msg} setMsg={setMsg} user={soc.user} social={soc.social} online={online} connected={connected}
+          isMobile={isMobile} modalOpen={authOpen || friendsOpen}
           openAuth={() => { soc.setAuthError(''); setAuthOpen(true); }} openFriends={() => setFriendsOpen(true)}
           google={soc.google} logout={soc.logout}
           musicOn={musicOn} toggleMusic={toggleMusic} muted={muted} toggleMute={toggleMute}
@@ -279,6 +340,18 @@ function ModeFormat({ mode, format, setMode, setFormat }) {
   );
 }
 
+function statsLabel(user) {
+  const cw = toBn(user.wins_cricket ?? 0);
+  const cg = toBn(user.games_cricket ?? 0);
+  const rw = toBn(user.wins_rps ?? 0);
+  const rg = toBn(user.games_rps ?? 0);
+  return `🏏 ${cw}/${cg} · ✊ ${rw}/${rg}`;
+}
+
+function statsTitle(user) {
+  return `হ্যান্ড ক্রিকেট: ${user.wins_cricket ?? 0} জয় / ${user.games_cricket ?? 0} ম্যাচ · রক পেপার সিজার: ${user.wins_rps ?? 0} জয় / ${user.games_rps ?? 0} ম্যাচ`;
+}
+
 function TopBar({ user, social, muted, toggleMute, musicOn, toggleMusic, openAuth, openFriends, logout }) {
   const pending = social.incoming.length;
   return (
@@ -292,9 +365,9 @@ function TopBar({ user, social, muted, toggleMute, musicOn, toggleMusic, openAut
             <button className="icon wide" onClick={openFriends}>
               👥 বন্ধু{pending > 0 && <i className="dot">{pending}</i>}
             </button>
-            <div className="chip" title={`${user.wins ?? 0} জয় / ${user.games ?? 0} ম্যাচ`}>
+            <div className="chip" title={statsTitle(user)}>
               <span className="av on">{user.username[0].toUpperCase()}</span>
-              <span className="cn"><b>{user.username}</b><small>{user.wins ?? 0} জয় · {user.games ?? 0} ম্যাচ</small></span>
+              <span className="cn"><b>{user.username}</b><small>{statsLabel(user)}</small></span>
               <button className="x" onClick={logout} title="লগআউট">⎋</button>
             </div>
           </>
@@ -306,10 +379,11 @@ function TopBar({ user, social, muted, toggleMute, musicOn, toggleMusic, openAut
   );
 }
 
-// home background: the real 3D hands keep playing demo rounds behind the menu
-function useDemoAnim() {
+// home background: on desktop, live 3D hands play demo rounds behind the menu
+function useDemoAnim(enabled) {
   const anim = useRef({ mode: 'idle', gmode: 'cricket' });
   useEffect(() => {
+    if (!enabled) return undefined;
     let n = 0;
     const timers = [];
     const round = () => {
@@ -324,26 +398,39 @@ function useDemoAnim() {
     timers.push(setTimeout(round, 900));
     const id = setInterval(round, 4600);
     return () => { clearInterval(id); timers.forEach(clearTimeout); };
-  }, []);
+  }, [enabled]);
   return anim;
 }
 
 function Leaderboard({ onClose, me }) {
+  const [tab, setTab] = useState('cricket');
   const [rows, setRows] = useState(null);
+
   useEffect(() => {
-    fetch('/api/leaderboard').then((r) => r.json()).then((d) => setRows(d.players ?? [])).catch(() => setRows([]));
-  }, []);
+    let alive = true;
+    setRows(null);
+    fetch(`/api/leaderboard?mode=${tab}`)
+      .then((r) => r.json())
+      .then((d) => alive && setRows(d.players ?? []))
+      .catch(() => alive && setRows([]));
+    return () => { alive = false; };
+  }, [tab]);
+
   return (
     <div className="modal" onClick={onClose}>
       <div className="card lb" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head"><h3>🏆 লিডারবোর্ড</h3><button className="icon" onClick={onClose}>✕</button></div>
+        <div className="seg lb-tabs">
+          <button type="button" className={tab === 'cricket' ? 'on' : ''} onClick={() => setTab('cricket')}>🏏 হ্যান্ড ক্রিকেট</button>
+          <button type="button" className={tab === 'rps' ? 'on' : ''} onClick={() => setTab('rps')}>✊ রক পেপার সিজার</button>
+        </div>
         {rows === null && <div className="spinner" style={{ margin: '12px auto' }} />}
-        {rows?.length === 0 && <p className="muted">এখনো কেউ র‍্যাংকে নেই। সাইন ইন করে খেলো, প্রথম জয়টাই তোমাকে তালিকায় তুলবে!</p>}
+        {rows?.length === 0 && <p className="muted">এই মোডে এখনো কেউ র‍্যাংকে নেই। সাইন ইন করে খেলো, প্রথম জয়টাই তোমাকে তালিকায় তুলবে!</p>}
         {rows?.map((u, i) => (
           <div key={u.id} className={`lbrow ${me?.id === u.id ? 'me' : ''}`}>
-            <span className={`rk r${i + 1}`}>{['🥇', '🥈', '🥉'][i] ?? i + 1}</span>
+            <span className={`rk r${i + 1}`}>{['🥇', '🥈', '🥉'][i] ?? toBn(i + 1)}</span>
             <b>{u.username}</b>
-            <span className="muted">{u.wins} জয় · {u.games} ম্যাচ · {Math.round((100 * u.wins) / Math.max(1, u.games))}%</span>
+            <span className="muted">{toBn(u.wins)} জয় · {toBn(u.games)} ম্যাচ · {toBn(Math.round((100 * u.wins) / Math.max(1, u.games)))}%</span>
           </div>
         ))}
         <p className="muted small">শুধু সাইন ইন করা খেলোয়াড়দের ম্যাচ গোনা হয়।</p>
@@ -368,7 +455,18 @@ function Help({ onClose }) {
   );
 }
 
-function Home({ msg, setMsg, user, social, online, openAuth, openFriends, google, logout, musicOn, toggleMusic, muted, toggleMute }) {
+function HomeFallback() {
+  return (
+    <div className="h-fallback" aria-hidden="true">
+      <span className="hf h0">✊</span>
+      <span className="hf h1">✋</span>
+      <span className="hf h2">✌️</span>
+      <span className="hf h3">🏏</span>
+    </div>
+  );
+}
+
+function Home({ msg, setMsg, user, social, online, connected, isMobile, modalOpen, openAuth, openFriends, google, logout, musicOn, toggleMusic, muted, toggleMute }) {
   const [name, setName] = useState(saved('rh_name', ''));
   const [mode, setMode] = useState('cricket');
   const [format, setFormat] = useState('o2');
@@ -376,7 +474,7 @@ function Home({ msg, setMsg, user, social, online, openAuth, openFriends, google
   const [code, setCode] = useState(urlCode.toUpperCase());
   const [lbOpen, setLbOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const demo = useDemoAnim();
+  const demo = useDemoAnim(!isMobile);
   const shown = user?.username ?? name;
   const pending = social.incoming.length;
 
@@ -389,7 +487,15 @@ function Home({ msg, setMsg, user, social, online, openAuth, openFriends, google
 
   return (
     <div className="home2">
-      <div className="h-scene" aria-hidden="true"><HandsScene anim={demo} shift={-1.25} zoom={1.45} drift /></div>
+      {isMobile ? (
+        <HomeFallback />
+      ) : (
+        <div className="h-scene" aria-hidden="true">
+          <Suspense fallback={<HomeFallback />}>
+            <HandsScene anim={demo} shift={-1.25} zoom={1.45} drift paused={lbOpen || helpOpen || modalOpen} />
+          </Suspense>
+        </div>
+      )}
       <div className="h-shade" />
 
       <div className="h-tools">
@@ -402,14 +508,19 @@ function Home({ msg, setMsg, user, social, online, openAuth, openFriends, google
         <div className="kick">হাতের খেলা · 3D মাল্টিপ্লেয়ার</div>
         <h1 className="h-logo">রক<span>-</span>হেড</h1>
         <div className="h-row">
-          <span className="online"><i />{online > 0 ? `${toBn(online)} জন অনলাইন${user || shown ? ' (তুমি সহ)' : ''}` : 'সংযোগ হচ্ছে…'}</span>
+          <span className="online">
+            <i />
+            {connected && online > 0
+              ? `${toBn(online)} জন অনলাইন${user || shown ? ' (তুমি সহ)' : ''}`
+              : 'সার্ভার জাগছে…'}
+          </span>
         </div>
 
         <div className="h-chips">
           {user ? (
-            <div className="uchip">
+            <div className="uchip" title={statsTitle(user)}>
               <span className="av on">{user.username[0].toUpperCase()}</span>
-              <span className="cn"><b>{user.username}</b><small>{toBn(user.wins ?? 0)} জয় · {toBn(user.games ?? 0)} ম্যাচ</small></span>
+              <span className="cn"><b>{user.username}</b><small>{statsLabel(user)}</small></span>
               <button className="x" onClick={logout} title="সাইন আউট">⎋</button>
             </div>
           ) : (

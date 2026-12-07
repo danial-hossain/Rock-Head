@@ -8,5 +8,17 @@ export default defineConfig({
     host: true,
     proxy: { '/socket.io': { target: 'http://localhost:3001', ws: true } },
   },
-  build: { chunkSizeWarningLimit: 1500 },
+  build: {
+    chunkSizeWarningLimit: 1000,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ['react', 'react-dom'],
+          three: ['three'],
+          r3f: ['@react-three/fiber'],
+          net: ['socket.io-client'],
+        },
+      },
+    },
+  },
 });

@@ -3,12 +3,20 @@ let ctx = null;
 let muted = false;
 
 function ac() {
+  if (typeof document !== 'undefined' && document.hidden) return null;
   if (!ctx) {
     const C = window.AudioContext || window.webkitAudioContext;
     if (C) ctx = new C();
   }
-  if (ctx && ctx.state === 'suspended') ctx.resume();
+  if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
   return ctx;
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (!ctx) return;
+    if (document.hidden && ctx.state === 'running') ctx.suspend().catch(() => {});
+  });
 }
 
 function tone(freq, dur, { type = 'sine', vol = 0.2, when = 0, to = null } = {}) {

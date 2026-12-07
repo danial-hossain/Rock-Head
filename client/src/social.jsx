@@ -17,6 +17,8 @@ export function useSocial() {
   const [toasts, setToasts] = useState([]);
   const [invite, setInvite] = useState(null);
   const id = useRef(0);
+  const userRef = useRef(null);
+  userRef.current = user;
 
   const toast = useCallback((text, kind = 'info', extra = {}) => {
     id.current += 1;
@@ -35,6 +37,9 @@ export function useSocial() {
     const onMe = (u) => setUser((x) => (x ? { ...x, ...u } : x));
     const onNotice = (n) => toast(n.text, n.kind);
     const onInvite = (d) => { setInvite(d); setTimeout(() => setInvite((x) => (x === d ? null : x)), 20000); };
+    const onVis = () => {
+      if (!document.hidden && socket.connected && !userRef.current) resume();
+    };
     if (socket.connected) resume();
     socket.on('connect', resume);
     socket.on('auth:ok', onOk);
@@ -45,10 +50,12 @@ export function useSocial() {
     socket.on('me', onMe);
     socket.on('notice', onNotice);
     socket.on('invite', onInvite);
+    document.addEventListener('visibilitychange', onVis);
     return () => {
       socket.off('connect', resume); socket.off('auth:ok', onOk); socket.off('auth:error', onErr);
       socket.off('auth:expired', onExpired); socket.off('auth:loggedout', onOut); socket.off('friends', onFriends);
       socket.off('me', onMe); socket.off('notice', onNotice); socket.off('invite', onInvite);
+      document.removeEventListener('visibilitychange', onVis);
     };
   }, [toast]);
 
