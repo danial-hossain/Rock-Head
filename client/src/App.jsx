@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import HandsScene from './Hands.jsx';
 import { socket } from './net.js';
 import { sfx } from './sound.js';
+import { music } from './music.js';
+import { AuthModal, FriendsDrawer, Toasts, useSocial } from './social.jsx';
 
 const CRICKET_FORMATS = [
   ['o1', '১ ওভার (৬ বল)'],
@@ -47,6 +49,10 @@ export default function App() {
   const [connected, setConnected] = useState(socket.connected);
   const [g, setG] = useState(null);
   const [muted, setMuted] = useState(false);
+  const [musicOn, setMusicOn] = useState(saved('rh_music', '1') === '1');
+  const [authOpen, setAuthOpen] = useState(false);
+  const [friendsOpen, setFriendsOpen] = useState(false);
+  const soc = useSocial();
 
   const sideRef = useRef(0);
   const animRef = useRef({ mode: 'idle' });
@@ -170,6 +176,21 @@ export default function App() {
     if (g?.turn?.kind === 'pick' && secs > 0 && secs !== lastTick.current && secs <= 3) { lastTick.current = secs; sfx.tick(); }
   }, [secs, g?.turn]);
 
+  useEffect(() => { if (soc.user) setAuthOpen(false); }, [soc.user]);
+
+  // music: starts on first tap (browser autoplay rules), quieter during a match
+  useEffect(() => { if (musicOn) music.start(); else music.stop(); }, [musicOn]);
+  useEffect(() => { music.duck(screen === 'game'); }, [screen]);
+  const unlock = () => { sfx.unlock(); if (musicOn) music.start(); };
+  const toggleMusic = () => { const v = !musicOn; setMusicOn(v); save('rh_music', v ? '1' : '0'); };
+
+  const joinInvite = () => {
+    const inv = soc.invite;
+    if (!inv) return;
+    soc.setInvite(null);
+    socket.emit('join', { name: soc.user?.username ?? 'প্লেয়ার', code: inv.code });
+  };
+
   const names = room?.players?.map((p) => p.name) ?? [];
   const me = names[side] ?? 'তুমি';
   const opp = names[1 - side] ?? 'প্রতিপক্ষ';
@@ -178,7 +199,7 @@ export default function App() {
   const leave = () => { socket.emit('leave'); toHome(); };
 
   return (
-    <div className="app" onPointerDown={() => sfx.unlock()}>
+    <div className="app" onPointerDown={unlock}>
       {!connected && <div className="toast">সার্ভারের সাথে সংযোগ হচ্ছে…</div>}
       {screen === 'game' && g && (
         <>
@@ -191,7 +212,25 @@ export default function App() {
           />
         </>
       )}
-      {screen === 'home' && <Home msg={msg} setMsg={setMsg} />}
+      <Toasts toasts={soc.toasts} />
+      {soc.invite && screen !== 'game' && (
+        <div className="invite">
+          <div><b>{soc.invite.from.username}</b> তোমাকে {MODE_NAMES[soc.invite.mode]} খেলতে ডাকছে</div>
+          <div className="grid2">
+            <button className="btn small" onClick={joinInvite}>যোগ দাও</button>
+            <button className="btn small ghost" onClick={() => soc.setInvite(null)}>পরে</button>
+          </div>
+        </div>
+      )}
+      {authOpen && <AuthModal onClose={() => setAuthOpen(false)} submit={soc.submit} error={soc.authError} busy={soc.busy} />}
+      {friendsOpen && soc.user && <FriendsDrawer social={soc.social} onClose={() => setFriendsOpen(false)} canInvite={screen === 'lobby'} />}
+      {screen !== 'game' && (
+        <TopBar
+          user={soc.user} social={soc.social} muted={muted} toggleMute={toggleMute} musicOn={musicOn} toggleMusic={toggleMusic}
+          openAuth={() => { soc.setAuthError(''); setAuthOpen(true); }} openFriends={() => setFriendsOpen(true)} logout={soc.logout}
+        />
+      )}
+      {screen === 'home' && <Home msg={msg} setMsg={setMsg} user={soc.user} openAuth={() => setAuthOpen(true)} />}
       {screen === 'search' && (
         <div className="panel center">
           <div className="spinner" />
@@ -223,40 +262,88 @@ function ModeFormat({ mode, format, setMode, setFormat }) {
   );
 }
 
-function Home({ msg, setMsg }) {
+function TopBar({ user, social, muted, toggleMute, musicOn, toggleMusic, openAuth, openFriends, logout }) {
+  const pending = social.incoming.length;
+  return (
+    <header className="topbar">
+      <div className="brand">✊ <b>Rock-Head</b></div>
+      <div className="tb-right">
+        <button className={`icon ${musicOn ? 'lit' : ''}`} onClick={toggleMusic} title="মিউজিক">🎵</button>
+        <button className="icon" onClick={toggleMute} title="সাউন্ড ইফেক্ট">{muted ? '🔇' : '🔊'}</button>
+        {user ? (
+          <>
+            <button className="icon wide" onClick={openFriends}>
+              👥 বন্ধু{pending > 0 && <i className="dot">{pending}</i>}
+            </button>
+            <div className="chip" title={`${user.wins ?? 0} জয় / ${user.games ?? 0} ম্যাচ`}>
+              <span className="av on">{user.username[0].toUpperCase()}</span>
+              <span className="cn"><b>{user.username}</b><small>{user.wins ?? 0} জয় · {user.games ?? 0} ম্যাচ</small></span>
+              <button className="x" onClick={logout} title="লগআউট">⎋</button>
+            </div>
+          </>
+        ) : (
+          <button className="btn small" onClick={openAuth}>লগইন / সাইন আপ</button>
+        )}
+      </div>
+    </header>
+  );
+}
+
+const FLOATERS = ['✊', '✋', '✌️', '🏏', '🪙', '✊', '✋', '✌️'];
+
+function Home({ msg, setMsg, user, openAuth }) {
   const [name, setName] = useState(saved('rh_name', ''));
   const [mode, setMode] = useState('cricket');
   const [format, setFormat] = useState('o2');
   const urlCode = new URLSearchParams(window.location.search).get('room') ?? '';
   const [code, setCode] = useState(urlCode.toUpperCase());
+  const shown = user?.username ?? name;
 
   const go = (ev, extra = {}) => {
     sfx.unlock();
     setMsg('');
-    save('rh_name', name);
-    socket.emit(ev, { name: name || 'প্লেয়ার', mode, format, ...extra });
+    if (!user) save('rh_name', name);
+    socket.emit(ev, { name: shown || 'প্লেয়ার', mode, format, ...extra });
   };
 
   return (
-    <div className="panel">
-      <h1>Rock-Head <span>3D</span></h1>
-      <p className="muted">হ্যান্ড ক্রিকেট ও রক পেপার সিজার — বন্ধু, র‍্যান্ডম প্লেয়ার বা কম্পিউটারের সাথে</p>
-      {msg && <div className="alert">{msg}</div>}
-      <input placeholder="তোমার নাম" maxLength={16} value={name} onChange={(e) => setName(e.target.value)} />
-      <ModeFormat mode={mode} format={format} setMode={setMode} setFormat={setFormat} />
-      <div className="grid2">
-        <button className="btn" onClick={() => go('create')}>👥 বন্ধুর সাথে (রুম)</button>
-        <button className="btn" onClick={() => go('random')}>🌍 র‍্যান্ডম প্লেয়ার</button>
+    <div className="home">
+      <div className="bg" aria-hidden="true">
+        {FLOATERS.map((f, i) => <span key={i} className={`fl f${i}`}>{f}</span>)}
       </div>
-      <button className="btn alt" onClick={() => go('bot')}>🤖 কম্পিউটারের সাথে খেলো</button>
-      <div className="join">
-        <input
-          placeholder="রুম কোড"
-          maxLength={4}
-          value={code}
-          onChange={(e) => setCode(e.target.value.toUpperCase())}
-        />
-        <button className="btn ghost" disabled={code.length < 4} onClick={() => go('join', { code })}>যোগ দাও</button>
+      <div className="hero">
+        <div className="logo">Rock<span>-</span>Head</div>
+        <div className="tag3d">3D · মাল্টিপ্লেয়ার</div>
+        <p className="lead">হ্যান্ড ক্রিকেট আর রক-পেপার-সিজার — বন্ধু, র‍্যান্ডম প্লেয়ার বা কম্পিউটারের সাথে, সরাসরি ব্রাউজারে।</p>
+      </div>
+      <div className="glass">
+        {msg && <div className="alert">{msg}</div>}
+        {!user && (
+          <input placeholder="তোমার নাম (গেস্ট)" maxLength={16} value={name} onChange={(e) => setName(e.target.value)} />
+        )}
+        {user && <div className="who">খেলছ: <b>{user.username}</b></div>}
+        <div className="modes">
+          {['cricket', 'rps'].map((m) => (
+            <button key={m} className={`mode ${mode === m ? 'on' : ''}`} onClick={() => { setMode(m); setFormat(defaultFormat(m)); }}>
+              <span className="mi">{m === 'cricket' ? '🏏' : '✊'}</span>
+              <b>{m === 'cricket' ? 'হ্যান্ড ক্রিকেট' : 'রক পেপার সিজার'}</b>
+              <small>{m === 'cricket' ? 'Head-Tail · ব্যাট ও বল' : 'শেক করে রিভিল'}</small>
+            </button>
+          ))}
+        </div>
+        <select value={format} onChange={(e) => setFormat(e.target.value)}>
+          {FORMATS[mode].map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        </select>
+        <div className="grid2">
+          <button className="btn" onClick={() => go('create')}>👥 বন্ধুর সাথে</button>
+          <button className="btn" onClick={() => go('random')}>🌍 র‍্যান্ডম</button>
+        </div>
+        <button className="btn alt" onClick={() => go('bot')}>🤖 কম্পিউটারের সাথে খেলো</button>
+        <div className="join">
+          <input placeholder="রুম কোড" maxLength={4} value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
+          <button className="btn ghost" disabled={code.length < 4} onClick={() => go('join', { code })}>যোগ দাও</button>
+        </div>
+        {!user && <button className="linkbtn" onClick={openAuth}>অ্যাকাউন্ট খুলে বন্ধু যোগ করো ও স্ট্যাটস সেভ করো →</button>}
       </div>
     </div>
   );

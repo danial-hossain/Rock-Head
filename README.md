@@ -81,3 +81,10 @@ client/   React + Vite + Three.js (@react-three/fiber)
 
 - র‍্যান্ডম ম্যাচ একই মোড ও ফরম্যাটের খেলোয়াড়ের সাথে মেলে।
 - সার্ভার সব নিয়ম ঠিক করে (চিট করা যায় না); ক্লায়েন্ট শুধু দেখায়।
+
+## অ্যাকাউন্ট, বন্ধু ও ডাটাবেস (Neon Postgres)
+
+- সার্ভার `DATABASE_URL` (বা `POSTGRES_URL` / `NEON_DATABASE_URL`) থেকে Neon-এ কানেক্ট করে এবং টেবিল নিজে তৈরি করে। URL না থাকলে মেমোরি স্টোর ব্যবহার হয় (রিস্টার্টে ডাটা যায়)।
+- কানেকশন ঠিক আছে কিনা দেখতে `/healthz` খোলো: `"store":"postgres"` মানে Neon কানেক্টেড।
+- লোকাল সেটআপ: `neon login`, তারপর `neon init -y --org-id org-square-feather-14745764 --project-id aged-mouse-23084788 --branch production --services postgres`, তারপর `neon deploy`; এরপর `npm run build && npm start`।
+- হোম পেজে লগইন/সাইন আপ, বন্ধু যোগ (ইউজারনেম দিয়ে), রুমে বন্ধুকে ইনভাইট, মিউজিক ও সাউন্ড টগল আছে।
