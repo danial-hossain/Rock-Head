@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { socket } from './net.js';
 import { renderGoogleButton, googleSignOut } from './google.js';
+import ChatPanel from './components/ChatPanel.jsx';
+import { toBn } from './rank.jsx';
 
 const TOKEN_KEY = 'rh_token';
 const rd = () => { try { return localStorage.getItem(TOKEN_KEY); } catch { return null; } };
@@ -8,7 +10,7 @@ const wr = (v) => { try { if (v) localStorage.setItem(TOKEN_KEY, v); else localS
 
 const EMPTY = { friends: [], incoming: [], outgoing: [] };
 
-// Account + friends state, driven entirely by socket events.
+// Account + friends + DMs + clan invites state, driven by socket events.
 export function useSocial() {
   const [user, setUser] = useState(null);
   const [authError, setAuthError] = useState('');
@@ -16,6 +18,9 @@ export function useSocial() {
   const [social, setSocial] = useState(EMPTY);
   const [toasts, setToasts] = useState([]);
   const [invite, setInvite] = useState(null);
+  const [clanInvite, setClanInvite] = useState(null);
+  const [unread, setUnread] = useState({});
+  const [blockedIds, setBlockedIds] = useState([]);
   const id = useRef(0);
   const userRef = useRef(null);
   userRef.current = user;
@@ -32,11 +37,14 @@ export function useSocial() {
     const onOk = ({ user: u, token }) => { wr(token); setUser(u); setAuthError(''); setBusy(false); };
     const onErr = (t) => { setAuthError(t); setBusy(false); };
     const onExpired = () => { wr(null); setUser(null); };
-    const onOut = () => { wr(null); setUser(null); setSocial(EMPTY); };
+    const onOut = () => { wr(null); setUser(null); setSocial(EMPTY); setUnread({}); setBlockedIds([]); };
     const onFriends = (p) => setSocial(p);
     const onMe = (u) => setUser((x) => (x ? { ...x, ...u } : x));
     const onNotice = (n) => toast(n.text, n.kind);
     const onInvite = (d) => { setInvite(d); setTimeout(() => setInvite((x) => (x === d ? null : x)), 20000); };
+    const onClanInv = (d) => { setClanInvite(d); setTimeout(() => setClanInvite((x) => (x === d ? null : x)), 25000); };
+    const onUnread = (d) => setUnread(d?.counts ?? {});
+    const onBlocks = (d) => setBlockedIds(d?.ids ?? []);
     const onVis = () => {
       if (!document.hidden && socket.connected && !userRef.current) resume();
     };
@@ -50,11 +58,15 @@ export function useSocial() {
     socket.on('me', onMe);
     socket.on('notice', onNotice);
     socket.on('invite', onInvite);
+    socket.on('clan:invited', onClanInv);
+    socket.on('dm:unread', onUnread);
+    socket.on('blocks', onBlocks);
     document.addEventListener('visibilitychange', onVis);
     return () => {
       socket.off('connect', resume); socket.off('auth:ok', onOk); socket.off('auth:error', onErr);
       socket.off('auth:expired', onExpired); socket.off('auth:loggedout', onOut); socket.off('friends', onFriends);
       socket.off('me', onMe); socket.off('notice', onNotice); socket.off('invite', onInvite);
+      socket.off('clan:invited', onClanInv); socket.off('dm:unread', onUnread); socket.off('blocks', onBlocks);
       document.removeEventListener('visibilitychange', onVis);
     };
   }, [toast]);
@@ -65,7 +77,13 @@ export function useSocial() {
   };
   const google = useCallback((credential) => { setBusy(true); setAuthError(''); socket.emit('auth:google', { credential }); }, []);
   const logout = () => { googleSignOut(); socket.emit('auth:logout'); };
-  return { user, authError, setAuthError, busy, social, toasts, toast, invite, setInvite, submit, google, logout };
+  const totalUnread = Object.values(unread).reduce((a, b) => a + (Number(b) || 0), 0);
+  return {
+    user, authError, setAuthError, busy, social, toasts, toast,
+    invite, setInvite, clanInvite, setClanInvite,
+    unread, totalUnread, blockedIds,
+    submit, google, logout,
+  };
 }
 
 // The official Google button; renders nothing when Google sign-in is not configured on the server
@@ -121,7 +139,115 @@ export function AuthModal({ onClose, submit, google, error, busy }) {
   );
 }
 
-export function FriendsDrawer({ social, onClose, canInvite }) {
+export function DmPanel({
+  friend,
+  me,
+  invite,
+  onAcceptInvite,
+  onDismissInvite,
+  onOpenProfile,
+  onClose,
+}) {
+  const [messages, setMessages] = useState([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [typing, setTyping] = useState(false);
+
+  useEffect(() => {
+    if (!friend) return undefined;
+    setMessages([]);
+    setHasMore(false);
+    setTyping(false);
+
+    const onHist = (d) => {
+      if (Number(d.withId) !== Number(friend.id)) return;
+      setLoadingMore(false);
+      setHasMore(Boolean(d.hasMore));
+      setMessages((prev) => {
+        if (!prev.length) return d.messages ?? [];
+        const existing = new Set(prev.map((x) => x.id));
+        const older = (d.messages ?? []).filter((x) => !existing.has(x.id));
+        return [...older, ...prev];
+      });
+    };
+    const onMsg = (m) => {
+      const relevant =
+        (Number(m.from) === Number(friend.id) && Number(m.to) === Number(me.id)) ||
+        (Number(m.from) === Number(me.id) && Number(m.to) === Number(friend.id));
+      if (!relevant) return;
+      setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
+      if (Number(m.from) === Number(friend.id)) socket.emit('dm:read', { withId: friend.id });
+    };
+    const onTyp = (d) => {
+      if (Number(d.from) === Number(friend.id)) setTyping(Boolean(d.typing));
+    };
+
+    socket.on('dm:history', onHist);
+    socket.on('dm:message', onMsg);
+    socket.on('dm:typing', onTyp);
+    socket.emit('dm:history', { withId: friend.id });
+    socket.emit('dm:read', { withId: friend.id });
+
+    return () => {
+      socket.off('dm:history', onHist);
+      socket.off('dm:message', onMsg);
+      socket.off('dm:typing', onTyp);
+    };
+  }, [friend?.id, me?.id]);
+
+  if (!friend) return null;
+
+  const loadMore = () => {
+    if (!messages.length || loadingMore) return;
+    setLoadingMore(true);
+    socket.emit('dm:history', { withId: friend.id, before: messages[0].id });
+  };
+
+  const myInvite = invite && Number(invite.from?.id) === Number(friend.id) ? invite : null;
+
+  return (
+    <div className="dm-dock" onClick={(e) => e.stopPropagation()}>
+      <ChatPanel
+        title={friend.username}
+        subtitle={friend.busy ? 'খেলছে' : friend.online ? 'অনলাইন' : 'অফলাইন'}
+        messages={messages}
+        myId={me.id}
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        onLoadMore={loadMore}
+        typingText={typing ? `${friend.username} লিখছে…` : ''}
+        onTyping={(t) => socket.emit('dm:typing', { toId: friend.id, typing: t })}
+        onSend={(txt) => socket.emit('dm:send', { toId: friend.id, text: txt })}
+        onReport={(m) => socket.emit('user:report', { targetId: friend.id, messageId: m.id, reason: 'dm_chat' })}
+        inviteCard={myInvite}
+        onAcceptInvite={onAcceptInvite}
+        onDismissInvite={onDismissInvite}
+        headerExtra={(
+          <>
+            <button type="button" className="btn small ghost" onClick={() => onOpenProfile?.(friend.username)}>প্রোফাইল</button>
+            <button
+              type="button"
+              className="btn small ghost"
+              onClick={() => { if (window.confirm(`${friend.username}-কে ব্লক করবে?`)) { socket.emit('user:block', { targetId: friend.id }); onClose(); } }}
+            >
+              ব্লক
+            </button>
+          </>
+        )}
+        onClose={onClose}
+      />
+    </div>
+  );
+}
+
+export function FriendsDrawer({
+  social,
+  unread = {},
+  onClose,
+  canInvite,
+  onOpenProfile,
+  onOpenDm,
+}) {
   const [name, setName] = useState('');
   const add = (e) => {
     e.preventDefault();
@@ -130,7 +256,7 @@ export function FriendsDrawer({ social, onClose, canInvite }) {
     setName('');
   };
   const { friends, incoming, outgoing } = social;
-  const sorted = [...friends].sort((a, b) => Number(b.online) - Number(a.online) || a.username.localeCompare(b.username));
+  const sorted = [...friends].sort((a, b) => (unread[b.id] || 0) - (unread[a.id] || 0) || Number(b.online) - Number(a.online) || a.username.localeCompare(b.username));
   return (
     <div className="drawer-wrap" onClick={onClose}>
       <aside className="drawer" onClick={(e) => e.stopPropagation()}>
@@ -145,11 +271,13 @@ export function FriendsDrawer({ social, onClose, canInvite }) {
 
         {incoming.length > 0 && (
           <section>
-            <h4>অনুরোধ ({incoming.length})</h4>
+            <h4>অনুরোধ ({toBn(incoming.length)})</h4>
             {incoming.map((r) => (
               <div className="frow" key={r.id}>
                 <span className="av">{r.username[0].toUpperCase()}</span>
-                <b>{r.username}</b>
+                <button type="button" className="name-btn" style={{ flex: 1, textAlign: 'left' }} onClick={() => { onClose(); onOpenProfile?.(r.username); }}>
+                  <b>{r.username}</b>
+                </button>
                 <button className="btn small alt" onClick={() => socket.emit('friend:accept', { id: r.id })}>নাও</button>
                 <button className="btn small ghost" onClick={() => socket.emit('friend:decline', { id: r.id })}>না</button>
               </div>
@@ -158,24 +286,37 @@ export function FriendsDrawer({ social, onClose, canInvite }) {
         )}
 
         <section>
-          <h4>বন্ধু ({friends.length})</h4>
+          <h4>বন্ধু ({toBn(friends.length)})</h4>
           {sorted.length === 0 && <p className="muted">এখনও কোনো বন্ধু নেই। ইউজারনেম দিয়ে যোগ করো।</p>}
-          {sorted.map((f) => (
-            <div className="frow" key={f.id}>
-              <span className={`av ${f.online ? 'on' : ''}`}>{f.username[0].toUpperCase()}</span>
-              <div className="fi">
-                <b>{f.username}</b>
-                <small>{f.busy ? 'খেলছে' : f.online ? 'অনলাইন' : 'অফলাইন'}{f.games != null ? ` · ${f.wins ?? 0}/${f.games} জয়` : ''}</small>
+          {sorted.map((f) => {
+            const uCnt = unread[f.id] || 0;
+            return (
+              <div className="frow" key={f.id}>
+                <span className={`av ${f.online ? 'on' : ''}`}>{f.username[0].toUpperCase()}</span>
+                <div className="fi">
+                  <button type="button" className="name-btn" onClick={() => { onClose(); onOpenProfile?.(f.username); }}>
+                    <b>{f.username}</b>
+                  </button>
+                  <small>{f.busy ? 'খেলছে' : f.online ? 'অনলাইন' : 'অফলাইন'}</small>
+                </div>
+                <button
+                  type="button"
+                  className="icon sm chat-btn"
+                  title="মেসেজ"
+                  onClick={() => onOpenDm?.(f)}
+                >
+                  💬{uCnt > 0 && <i className="dot">{toBn(uCnt)}</i>}
+                </button>
+                <button
+                  className="btn small"
+                  disabled={!f.online || f.busy || !canInvite}
+                  title={canInvite ? '' : 'আগে একটি রুম খোলো'}
+                  onClick={() => socket.emit('friend:invite', { id: f.id })}
+                >ডাকো</button>
+                <button className="icon sm" title="মুছে ফেলো" onClick={() => { if (window.confirm(`${f.username}-কে বন্ধুতালিকা থেকে সরাবে?`)) socket.emit('friend:remove', { id: f.id }); }}>🗑</button>
               </div>
-              <button
-                className="btn small"
-                disabled={!f.online || f.busy || !canInvite}
-                title={canInvite ? '' : 'আগে একটি রুম খোলো'}
-                onClick={() => socket.emit('friend:invite', { id: f.id })}
-              >ডাকো</button>
-              <button className="icon sm" title="মুছে ফেলো" onClick={() => { if (window.confirm(`${f.username}-কে বন্ধুতালিকা থেকে সরাবে?`)) socket.emit('friend:remove', { id: f.id }); }}>🗑</button>
-            </div>
-          ))}
+            );
+          })}
         </section>
 
         {outgoing.length > 0 && (
@@ -186,7 +327,7 @@ export function FriendsDrawer({ social, onClose, canInvite }) {
             ))}
           </section>
         )}
-        {!canInvite && <p className="muted">বন্ধুকে ডাকতে আগে "বন্ধুর সাথে (রুম)" দিয়ে রুম খোলো।</p>}
+        {!canInvite && <p className="muted">বন্ধুকে ডাকতে আগে "নতুন রুম বানাও" দিয়ে রুম খোলো।</p>}
       </aside>
     </div>
   );

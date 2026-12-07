@@ -9,6 +9,7 @@ import { databaseUrl } from './env.js';
 import { Lobby } from './room.js';
 import { createStore } from './store.js';
 import { Social } from './social.js';
+import { RANK_TIERS, MIN_CLAN_CREATE_TROPHIES, rankOf } from './rank.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -17,7 +18,7 @@ const io = new Server(server, { cors: { origin: '*' } });
 const store = await createStore(databaseUrl());
 console.log(`Data store: ${store.kind}`);
 const social = new Social(io, store);
-const lobby = new Lobby(io, { onMatchOver: (room, winner) => social.onMatchOver(room, winner) });
+const lobby = new Lobby(io, { onMatchOver: (room, winner, meta) => social.onMatchOver(room, winner, meta) });
 
 // Google sign-in (ID token from Google Identity Services, verified here)
 const googleClientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
@@ -33,11 +34,96 @@ if (googleClientId) {
 }
 console.log(`Google sign-in: ${googleClientId ? 'on' : 'off'}`);
 
+// Simple per-IP rate limiter for public profile/history/clan APIs
+const apiHits = new Map();
+function apiRateLimit(maxPerMin = 60) {
+  return (req, res, next) => {
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+    const now = Date.now();
+    let arr = apiHits.get(ip);
+    if (!arr) { arr = []; apiHits.set(ip, arr); }
+    while (arr.length && now - arr[0] > 60000) arr.shift();
+    if (arr.length >= maxPerMin) return res.status(429).json({ error: 'rate_limited' });
+    arr.push(now);
+    next();
+  };
+}
+
 app.get('/healthz', (_req, res) => res.json({ ok: true, store: store.kind }));
-app.get('/api/config', (_req, res) => res.json({ googleClientId: googleClientId || null }));
+app.get('/api/config', (_req, res) => res.json({
+  googleClientId: googleClientId || null,
+  ranks: RANK_TIERS,
+  minClanTrophies: MIN_CLAN_CREATE_TROPHIES,
+}));
+
 app.get('/api/leaderboard', async (req, res) => {
   const mode = req.query.mode === 'rps' ? 'rps' : 'cricket';
-  try { res.json({ mode, players: await store.topPlayers(mode, 10) }); } catch { res.status(500).json({ mode, players: [] }); }
+  const limit = Math.max(1, Math.min(50, Number(req.query.limit) || 50));
+  const offset = Math.max(0, Number(req.query.offset) || 0);
+  const userId = req.query.userId ? Number(req.query.userId) : null;
+  try {
+    const rows = await store.topPlayers(mode, limit + 1, offset);
+    const hasMore = rows.length > limit;
+    const players = (hasMore ? rows.slice(0, limit) : rows).map((p) => ({
+      id: p.id,
+      username: p.username,
+      trophies: p.trophies,
+      rank: p.rank,
+      tier: rankOf(p.trophies),
+      clan: p.clan,
+    }));
+    const myRank = userId ? await store.playerRank(userId, mode) : null;
+    res.json({ mode, players, hasMore, myRank });
+  } catch {
+    res.status(500).json({ mode, players: [], hasMore: false, myRank: null });
+  }
+});
+
+app.get('/api/profile/:username', apiRateLimit(80), async (req, res) => {
+  try {
+    const u = await store.getProfileByUsername(req.params.username);
+    if (!u) return res.status(404).json({ error: 'not_found' });
+    const [rkC, rkR] = await Promise.all([
+      store.playerRank(u.id, 'cricket'),
+      store.playerRank(u.id, 'rps'),
+    ]);
+    res.json({
+      profile: {
+        ...u,
+        online: social.isOnline(u.id),
+        rankCricket: rkC?.rank ?? null,
+        rankRps: rkR?.rank ?? null,
+        tierCricket: rankOf(u.trophies_cricket),
+        tierRps: rankOf(u.trophies_rps),
+      },
+    });
+  } catch {
+    res.status(500).json({ error: 'server_error' });
+  }
+});
+
+app.get('/api/history/:username', apiRateLimit(80), async (req, res) => {
+  const limit = Math.max(1, Math.min(50, Number(req.query.limit) || 20));
+  try {
+    const history = await store.getMatchHistory(req.params.username, limit);
+    res.json({ history });
+  } catch {
+    res.status(500).json({ history: [] });
+  }
+});
+
+app.get('/api/clans', apiRateLimit(80), async (req, res) => {
+  try {
+    const clans = await store.searchClans({
+      query: String(req.query.q ?? ''),
+      openOnly: req.query.open === '1',
+      maxMinTrophies: req.query.maxMin !== undefined && req.query.maxMin !== '' ? Number(req.query.maxMin) : null,
+      limit: 30,
+    });
+    res.json({ clans });
+  } catch {
+    res.status(500).json({ clans: [] });
+  }
 });
 
 // players online now, pushed to everyone (at most once a second)
@@ -58,7 +144,7 @@ io.on('connection', (socket) => {
   socket.emit('online', io.engine.clientsCount);
   pushOnline();
   socket.on('disconnect', pushOnline);
-  socket.on('create', (d = {}) => lobby.create(socket, d));
+  socket.on('create', (d = {}) => lobby.create(socket, { ...d, clanBattle: false }));
   socket.on('join', (d = {}) => lobby.join(socket, d));
   socket.on('bot', (d = {}) => lobby.bot(socket, d));
   socket.on('random', (d = {}) => lobby.random(socket, d));
@@ -71,6 +157,19 @@ io.on('connection', (socket) => {
   socket.on('rematch', () => room()?.voteRematch(socket));
   socket.on('leave', () => lobby.detach(socket));
   socket.on('disconnect', () => lobby.detach(socket));
+  socket.on('clan:battle', async (d = {}) => {
+    const me = socket.data.user;
+    if (!me) return social.notice(socket, 'আগে লগইন করো', 'warn');
+    const targetId = Number(d.targetId);
+    const myClan = await store.getUserClan(me.id);
+    const otherClan = await store.getUserClan(targetId);
+    if (!myClan || !otherClan || myClan.id !== otherClan.id) {
+      return social.notice(socket, 'সে তোমার ক্ল্যানের সদস্য নয়', 'warn');
+    }
+    if (!social.isOnline(targetId)) return social.notice(socket, 'খেলোয়াড় এখন অনলাইনে নেই', 'warn');
+    lobby.create(socket, { name: me.username, mode: d.mode, format: d.format, clanBattle: true });
+    await social.invite(socket, { id: targetId, clanBattle: true });
+  });
   socket.on('sync', () => {
     const r = room();
     if (!r) return socket.emit('synced', { inRoom: false });

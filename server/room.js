@@ -13,19 +13,24 @@ export const cleanName = (n, fallback = 'প্লেয়ার') => {
 };
 
 export class Room {
-  constructor(io, code, { mode = 'cricket', format, onClose, hooks } = {}) {
+  constructor(io, code, { mode = 'cricket', format, onClose, hooks, clanBattle = false } = {}) {
     this.io = io;
     this.code = code;
     this.mode = mode === 'rps' ? 'rps' : 'cricket';
     this.format = validFormat(this.mode, format) ? format : defaultFormat(this.mode);
-    this.players = []; // { socket|null, name, bot }
-    this.status = 'lobby'; // lobby | playing
+    this.players = []; // { socket|null, name, bot, userId }
+    this.status = 'lobby'; // lobby | playing | ended
     this.match = null;
     this.timers = new Set();
     this.rematch = new Set();
     this.onClose = onClose;
     this.hooks = hooks;
+    this.clanBattle = Boolean(clanBattle);
     this.closed = false;
+    this.startedAt = 0;
+    this.autoPicks = [0, 0];
+    this.turnsResolved = 0;
+    this.cricketLog = { batters: [null, null], runs: [0, 0], balls: [0, 0], outs: [false, false] };
   }
 
   // ---------- helpers ----------
@@ -41,15 +46,46 @@ export class Room {
   roomInfo() {
     return {
       code: this.code, mode: this.mode, format: this.format, status: this.status,
-      players: this.players.map((p, i) => ({ side: i, name: p.name, bot: !!p.bot })),
+      clanBattle: this.clanBattle,
+      players: this.players.map((p, i) => ({
+        side: i,
+        name: p.name,
+        bot: !!p.bot,
+        userId: p.userId ?? p.socket?.data?.user?.id ?? null,
+      })),
     };
   }
   broadcastInfo() { this.emit('room', this.roomInfo()); }
 
+  buildMatchMeta(extra = {}) {
+    return {
+      mode: this.mode,
+      format: this.format,
+      clanBattle: this.clanBattle,
+      durationMs: this.startedAt ? Date.now() - this.startedAt : 0,
+      autoPicks: [...this.autoPicks],
+      totalTurns: this.turnsResolved,
+      cricketLog: {
+        batters: [...this.cricketLog.batters],
+        runs: [...this.cricketLog.runs],
+        balls: [...this.cricketLog.balls],
+        outs: [...this.cricketLog.outs],
+      },
+      snapshot: this.match?.snapshot() ?? null,
+      leftBy: extra.leftBy ?? null,
+      beforeFirstPlay: Boolean(extra.beforeFirstPlay),
+    };
+  }
+
   // ---------- membership ----------
   addHuman(socket, name) {
     if (this.full || this.status !== 'lobby') return false;
-    this.players.push({ socket, name: socket.data.user?.username ?? cleanName(name), bot: false });
+    this.players.push({
+      socket,
+      name: socket.data.user?.username ?? cleanName(name),
+      bot: false,
+      userId: socket.data.user?.id ?? null,
+    });
     socket.join(this.code);
     socket.data.room = this;
     socket.emit('joined', { ...this.roomInfo(), side: this.players.length - 1 });
@@ -57,7 +93,7 @@ export class Room {
     return true;
   }
   addBot() {
-    this.players.push({ socket: null, name: 'কম্পিউটার', bot: true });
+    this.players.push({ socket: null, name: 'কম্পিউটার', bot: true, userId: null });
     this.broadcastInfo();
   }
   setSettings(socket, { mode, format }) {
@@ -69,10 +105,23 @@ export class Room {
   leave(socket) {
     const side = this.sideOf(socket);
     if (side < 0) return;
+    const wasPlaying = this.status === 'playing' && !this.closed;
+    let meta = null;
+    if (wasPlaying && this.match) {
+      this.status = 'ended';
+      const beforeFirstPlay = this.mode === 'cricket'
+        ? (this.cricketLog.balls[0] === 0 && this.cricketLog.balls[1] === 0)
+        : (this.match.round === 1 && this.match.wins[0] === 0 && this.match.wins[1] === 0);
+      meta = this.buildMatchMeta({ leftBy: side, beforeFirstPlay });
+    }
     socket.leave(this.code);
     socket.data.room = null;
     const other = this.players[1 - side];
     if (other && !other.bot) other.socket.emit('opponentLeft');
+    if (wasPlaying && meta) {
+      const winner = 1 - side;
+      Promise.resolve(this.hooks?.onMatchOver?.(this, winner, meta)).catch((e) => console.error('onMatchOver', e));
+    }
     this.close();
   }
   close() {
@@ -94,6 +143,10 @@ export class Room {
     this.rematch.clear();
     this.match = new Match({ mode: this.mode, format: this.format });
     this.called = false;
+    this.startedAt = Date.now();
+    this.autoPicks = [0, 0];
+    this.turnsResolved = 0;
+    this.cricketLog = { batters: [null, null], runs: [0, 0], balls: [0, 0], outs: [false, false] };
     this.emit('started', { ...this.roomInfo(), state: this.match.snapshot() });
     this.later(900, () => this.beginTurn());
   }
@@ -153,8 +206,19 @@ export class Room {
     if (this.status !== 'playing' || !m || m.phase === 'tosschoice' || m.phase === 'over' || (m.mode === 'cricket' && m.phase === 'toss' && !this.called)) return;
     if (this.resolving) return;
     this.resolving = true;
+    for (const s of [0, 1]) {
+      if (m.picks[s] === null && !this.players[s]?.bot) this.autoPicks[s] += 1;
+    }
+    this.turnsResolved += 1;
     m.autoFill();
     const result = m.resolve();
+    if (result.type === 'ball') {
+      const idx = result.innings - 1;
+      this.cricketLog.batters[idx] = result.batter;
+      this.cricketLog.balls[idx] += 1;
+      this.cricketLog.runs[idx] += result.runs;
+      if (result.out) this.cricketLog.outs[idx] = true;
+    }
     const state = m.snapshot();
     this.emit('reveal', { result, state });
     const wait = result.type === 'toss' ? REVEAL_MS.toss : REVEAL_MS.other;
@@ -162,8 +226,9 @@ export class Room {
       this.resolving = false;
       if (m.phase === 'over') {
         this.status = 'ended';
+        const meta = this.buildMatchMeta();
         this.emit('over', { state, winner: m.winner });
-        Promise.resolve(this.hooks?.onMatchOver?.(this, m.winner)).catch((e) => console.error('onMatchOver', e));
+        Promise.resolve(this.hooks?.onMatchOver?.(this, m.winner, meta)).catch((e) => console.error('onMatchOver', e));
       } else this.beginTurn();
     });
   }
@@ -197,9 +262,11 @@ export class Lobby {
     this.rooms.set(room.code, room);
     return room;
   }
-  create(socket, { name, mode, format }) {
+  create(socket, { name, mode, format, clanBattle = false }) {
     this.detach(socket);
-    this.createRoom({ mode, format }).addHuman(socket, name);
+    const room = this.createRoom({ mode, format, clanBattle: Boolean(clanBattle) });
+    room.addHuman(socket, name);
+    return room;
   }
   join(socket, { name, code }) {
     this.detach(socket);
