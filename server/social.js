@@ -7,11 +7,19 @@ const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const scrypt = (pw, salt) =>
   new Promise((res, rej) => crypto.scrypt(pw, salt, 64, (e, k) => (e ? rej(e) : res(k.toString('hex')))));
 
+// a valid in-game username (3–16 of A-Z a-z 0-9 _) from a Google profile
+export function googleUsername(p) {
+  const raw = String(p.given_name || p.name || String(p.email || '').split('@')[0] || '')
+    .normalize('NFKD').replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 16);
+  return raw.length >= 3 ? raw : `player_${String(p.sub).slice(-6)}`;
+}
+
 export class Social {
   constructor(io, store) {
     this.io = io;
     this.store = store;
     this.online = new Map(); // userId -> Set(socket)
+    this.verifyGoogle = null; // set by index.js when GOOGLE_CLIENT_ID is configured
   }
 
   isOnline(id) { return (this.online.get(id)?.size ?? 0) > 0; }
@@ -31,6 +39,7 @@ export class Social {
     socket.on('auth:register', guard((d) => this.register(socket, d), false));
     socket.on('auth:login', guard((d) => this.login(socket, d), false));
     socket.on('auth:resume', guard((d) => this.resume(socket, d), false));
+    socket.on('auth:google', guard((d) => this.google(socket, d), false));
     socket.on('auth:logout', guard(() => this.logout(socket), false));
     socket.on('friend:list', guard(() => this.sendFriends(socket)));
     socket.on('friend:request', guard((d) => this.request(socket, d)));
@@ -71,9 +80,32 @@ export class Social {
   async login(socket, { username, password }) {
     if (this.throttled(socket)) return socket.emit('auth:error', 'অনেকবার চেষ্টা হয়েছে, এক মিনিট পরে আবার করো');
     const u = await this.store.findUserByName(String(username ?? '').trim());
-    const ok = u && crypto.timingSafeEqual(Buffer.from(await scrypt(String(password ?? ''), u.salt), 'hex'), Buffer.from(u.passHash, 'hex'));
+    const ok = u && u.passHash && u.salt && crypto.timingSafeEqual(Buffer.from(await scrypt(String(password ?? ''), u.salt), 'hex'), Buffer.from(u.passHash, 'hex'));
     if (!ok) return socket.emit('auth:error', 'ইউজারনেম বা পাসওয়ার্ড ঠিক নয়');
     await this.start(socket, { id: u.id, username: u.username, games: u.games, wins: u.wins });
+  }
+
+  // Google Identity Services ID token -> find or create the account
+  async google(socket, { credential }) {
+    if (this.throttled(socket)) return socket.emit('auth:error', 'অনেকবার চেষ্টা হয়েছে, এক মিনিট পরে আবার করো');
+    if (!this.verifyGoogle) return socket.emit('auth:error', 'Google লগইন এখনো চালু করা হয়নি');
+    let p;
+    try {
+      p = await this.verifyGoogle(String(credential ?? ''));
+    } catch {
+      return socket.emit('auth:error', 'Google সাইন-ইন যাচাই করা যায়নি, আবার চেষ্টা করো');
+    }
+    if (!p?.sub) return socket.emit('auth:error', 'Google সাইন-ইন যাচাই করা যায়নি');
+    let user = await this.store.findUserByGoogle(p.sub);
+    if (!user) {
+      const base = googleUsername(p);
+      for (let i = 0; i < 12 && !user; i++) {
+        const name = i === 0 ? base : `${base.slice(0, 12)}_${crypto.randomInt(10, 9999)}`;
+        try { user = await this.store.createGoogleUser({ username: name, sub: p.sub, email: p.email }); } catch (e) { if (!(e instanceof TakenError)) throw e; }
+      }
+      if (!user) return socket.emit('auth:error', 'অ্যাকাউন্ট খোলা যায়নি, আবার চেষ্টা করো');
+    }
+    await this.start(socket, user);
   }
 
   async resume(socket, { token }) {

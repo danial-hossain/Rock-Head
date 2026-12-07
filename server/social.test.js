@@ -146,3 +146,34 @@ test('match results update games/wins for logged-in players', async () => {
   assert.equal(me.games, 2); assert.equal(me.wins, 1);
   room.close();
 });
+
+test('Google sign-in creates one account per Google user, cannot be used with a password', async () => {
+  const { social, store, mk } = setup();
+  const a0 = mk();
+  await a0.fire('auth:google', { credential: 'x' });
+  assert.equal(a0.events('auth:error').length, 1); // not configured
+  social.verifyGoogle = async (tok) => {
+    if (tok === 'bad') throw new Error('bad token');
+    return { sub: tok, email: `${tok}@gmail.com`, given_name: tok === 'g1' ? 'Danial' : 'Danial', email_verified: true };
+  };
+  const a = mk();
+  await a.fire('auth:google', { credential: 'g1' });
+  const u1 = a.events('auth:ok')[0].user;
+  assert.equal(u1.username, 'Danial');
+  const b = mk();
+  await b.fire('auth:google', { credential: 'g1' }); // same Google user -> same account
+  assert.equal(b.events('auth:ok')[0].user.id, u1.id);
+  const c = mk();
+  await c.fire('auth:google', { credential: 'g2' }); // same first name, different person -> new unique name
+  const u2 = c.events('auth:ok')[0].user;
+  assert.notEqual(u2.id, u1.id); assert.match(u2.username, /^Danial_\d+$/);
+  const d = mk();
+  await d.fire('auth:google', { credential: 'bad' });
+  assert.equal(d.events('auth:error').length, 1);
+  const e = mk();
+  await e.fire('auth:login', { username: 'Danial', password: 'anything' }); // no password on Google accounts
+  assert.equal(e.events('auth:error').length, 1);
+  await store.recordResult(u2.id, true);
+  const top = await store.topPlayers(10);
+  assert.equal(top[0].id, u2.id); assert.equal(top.length, 1);
+});

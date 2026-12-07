@@ -88,3 +88,17 @@ client/   React + Vite + Three.js (@react-three/fiber)
 - কানেকশন ঠিক আছে কিনা দেখতে `/healthz` খোলো: `"store":"postgres"` মানে Neon কানেক্টেড।
 - লোকাল সেটআপ: `neon login`, তারপর `neon init -y --org-id org-square-feather-14745764 --project-id aged-mouse-23084788 --branch production --services postgres`, তারপর `neon deploy`; এরপর `npm run build && npm start`।
 - হোম পেজে লগইন/সাইন আপ, বন্ধু যোগ (ইউজারনেম দিয়ে), রুমে বন্ধুকে ইনভাইট, মিউজিক ও সাউন্ড টগল আছে।
+
+## Google দিয়ে সাইন ইন
+
+- Google Identity Services-এর বোতাম; সার্ভার Google-এর ID token যাচাই করে (`google-auth-library`) এবং Google অ্যাকাউন্ট প্রতি একটাই গেম অ্যাকাউন্ট খোলে। ইউজারনেম হয় Google নামের প্রথম অংশ থেকে (একই নাম থাকলে শেষে সংখ্যা যোগ হয়)।
+- Render-এ শুধু `GOOGLE_CLIENT_ID` লাগে। এই পদ্ধতিতে Client Secret বা redirect URI লাগে না।
+- Google Cloud → Google Auth Platform → Clients → তোমার Web client → **Authorized JavaScript origins**-এ `https://rock-head.onrender.com` থাকতে হবে (লোকাল টেস্টের জন্য `http://localhost:3001` আর `http://localhost:5173`)।
+- `GOOGLE_CLIENT_ID` না থাকলে Google বোতাম লুকানো থাকে, বাকি সব আগের মতো চলে।
+- সার্ভার চালু হলে লগে `Google sign-in: on` লেখা আসে।
+
+## হোম পেজ
+
+- পেছনে আসল 3D হাতগুলো একের পর এক ডেমো রাউন্ড খেলে (Head-Tail ঠোকাঠুকি আর RPS তালুতে ঠোকা), সামনে কাচের মতো মেনু।
+- লাইভ অনলাইন খেলোয়াড় সংখ্যা, Google সাইন ইন, বন্ধু, 🏆 লিডারবোর্ড (`/api/leaderboard`, সাইন ইন করা খেলোয়াড়দের জয় অনুযায়ী সেরা ১০), নিয়মের পাতা (?), মিউজিক আর সাউন্ড।
+- "দ্রুত খেলো" দিয়ে র‍্যান্ডম অনলাইন খেলোয়াড়, অথবা নতুন রুম, কম্পিউটারের সাথে খেলা বা রুম কোড দিয়ে যোগ দেওয়া।

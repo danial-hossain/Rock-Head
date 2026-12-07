@@ -424,15 +424,26 @@ function Impact({ impactRef }) {
 // ---------------------------------------------------------------------------
 // Low camera from the side, like filming two people playing across a rug
 // ---------------------------------------------------------------------------
-function CameraRig() {
+// shift: on wide screens move the view so the hands sit to the right of a left-hand panel
+function CameraRig({ shift = 0, drift = false, zoom = 1 }) {
   const { camera, size } = useThree();
+  const base = useRef({ x: 0, d: 1 });
   useEffect(() => {
     const aspect = size.width / size.height;
-    const d = aspect < 0.7 ? 2.0 : aspect < 1.0 ? 1.6 : aspect < 1.4 ? 1.22 : 1;
-    camera.position.set(0, 2.1 * d, 6.4 * d);
-    camera.lookAt(0, 1.05, 0);
+    const d = (aspect < 0.7 ? 2.0 : aspect < 1.0 ? 1.6 : aspect < 1.4 ? 1.22 : 1) * zoom;
+    const x = aspect > 1.15 ? shift * d : 0;
+    base.current = { x, d };
+    camera.position.set(x, 2.1 * d, 6.4 * d);
+    camera.lookAt(x, 1.05, 0);
     camera.updateProjectionMatrix();
-  }, [camera, size]);
+  }, [camera, size, shift, zoom]);
+  useFrame(({ clock }) => {
+    if (!drift) return;
+    const { x, d } = base.current;
+    const t = clock.elapsedTime;
+    camera.position.set(x + Math.sin(t * 0.18) * 0.5, (2.1 + Math.sin(t * 0.23) * 0.15) * d, 6.4 * d);
+    camera.lookAt(x, 1.05, 0);
+  });
   return null;
 }
 
@@ -564,7 +575,7 @@ function Env() {
   return null;
 }
 
-export default function HandsScene({ anim, onImpact }) {
+export default function HandsScene({ anim, onImpact, shift = 0, drift = false, zoom = 1 }) {
   return (
     <Canvas
       shadows
@@ -576,7 +587,7 @@ export default function HandsScene({ anim, onImpact }) {
         scene.fog = new THREE.Fog('#1a2233', 22, 48);
       }}
     >
-      <CameraRig />
+      <CameraRig shift={shift} drift={drift} zoom={zoom} />
       <Env />
       <ambientLight intensity={0.25} />
       <hemisphereLight args={['#fff4e5', '#6b5a48', 0.45]} />

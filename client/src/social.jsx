@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { socket } from './net.js';
+import { renderGoogleButton, googleSignOut } from './google.js';
 
 const TOKEN_KEY = 'rh_token';
 const rd = () => { try { return localStorage.getItem(TOKEN_KEY); } catch { return null; } };
@@ -55,8 +56,29 @@ export function useSocial() {
     setBusy(true); setAuthError('');
     socket.emit(kind === 'register' ? 'auth:register' : 'auth:login', { username, password });
   };
-  const logout = () => socket.emit('auth:logout');
-  return { user, authError, setAuthError, busy, social, toasts, toast, invite, setInvite, submit, logout };
+  const google = useCallback((credential) => { setBusy(true); setAuthError(''); socket.emit('auth:google', { credential }); }, []);
+  const logout = () => { googleSignOut(); socket.emit('auth:logout'); };
+  return { user, authError, setAuthError, busy, social, toasts, toast, invite, setInvite, submit, google, logout };
+}
+
+// The official Google button; renders nothing when Google sign-in is not configured on the server
+export function GoogleButton({ onCredential, width = 280 }) {
+  const el = useRef(null);
+  const [state, setState] = useState('loading');
+  useEffect(() => {
+    let live = true;
+    renderGoogleButton(el.current, onCredential, { width })
+      .then((ok) => live && setState(ok ? 'ok' : 'off'))
+      .catch(() => live && setState('fail'));
+    return () => { live = false; };
+  }, [onCredential, width]);
+  if (state === 'off') return null;
+  return (
+    <div className="gwrap">
+      <div ref={el} className="gbtn" />
+      {state === 'fail' && <div className="muted">Google লোড হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করো</div>}
+    </div>
+  );
 }
 
 export function Toasts({ toasts }) {
@@ -67,7 +89,7 @@ export function Toasts({ toasts }) {
   );
 }
 
-export function AuthModal({ onClose, submit, error, busy }) {
+export function AuthModal({ onClose, submit, google, error, busy }) {
   const [tab, setTab] = useState('login');
   const [u, setU] = useState('');
   const [p, setP] = useState('');
@@ -75,6 +97,9 @@ export function AuthModal({ onClose, submit, error, busy }) {
   return (
     <div className="modal" onClick={onClose}>
       <form className="card auth" onClick={(e) => e.stopPropagation()} onSubmit={go}>
+        <h3 className="auth-h">রক-হেডে সাইন ইন</h3>
+        <GoogleButton onCredential={google} />
+        <div className="or"><span>অথবা ইউজারনেম দিয়ে</span></div>
         <div className="seg">
           <button type="button" className={tab === 'login' ? 'on' : ''} onClick={() => setTab('login')}>লগইন</button>
           <button type="button" className={tab === 'register' ? 'on' : ''} onClick={() => setTab('register')}>নতুন অ্যাকাউন্ট</button>

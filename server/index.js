@@ -19,7 +19,32 @@ console.log(`Data store: ${store.kind}`);
 const social = new Social(io, store);
 const lobby = new Lobby(io, { onMatchOver: (room, winner) => social.onMatchOver(room, winner) });
 
+// Google sign-in (ID token from Google Identity Services, verified here)
+const googleClientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
+if (googleClientId) {
+  const { OAuth2Client } = await import('google-auth-library');
+  const gc = new OAuth2Client(googleClientId);
+  social.verifyGoogle = async (idToken) => {
+    const t = await gc.verifyIdToken({ idToken, audience: googleClientId });
+    const p = t.getPayload();
+    if (!p || p.email_verified === false) throw new Error('unverified');
+    return p;
+  };
+}
+console.log(`Google sign-in: ${googleClientId ? 'on' : 'off'}`);
+
 app.get('/healthz', (_req, res) => res.json({ ok: true, store: store.kind }));
+app.get('/api/config', (_req, res) => res.json({ googleClientId: googleClientId || null }));
+app.get('/api/leaderboard', async (_req, res) => {
+  try { res.json({ players: await store.topPlayers(10) }); } catch { res.status(500).json({ players: [] }); }
+});
+
+// players online now, pushed to everyone (at most once a second)
+let onlineTimer = null;
+const pushOnline = () => {
+  if (onlineTimer) return;
+  onlineTimer = setTimeout(() => { onlineTimer = null; io.emit('online', io.engine.clientsCount); }, 1000);
+};
 const dist = path.join(__dirname, '..', 'client', 'dist');
 if (existsSync(dist)) {
   app.use(express.static(dist));
@@ -29,6 +54,9 @@ if (existsSync(dist)) {
 io.on('connection', (socket) => {
   const room = () => socket.data.room;
   social.attach(socket);
+  socket.emit('online', io.engine.clientsCount);
+  pushOnline();
+  socket.on('disconnect', pushOnline);
   socket.on('create', (d = {}) => lobby.create(socket, d));
   socket.on('join', (d = {}) => lobby.join(socket, d));
   socket.on('bot', (d = {}) => lobby.bot(socket, d));

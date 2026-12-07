@@ -9,6 +9,7 @@ export function createMemoryStore() {
   let nextId = 1;
   const users = new Map(); // id -> user
   const byName = new Map(); // lower -> id
+  const byGoogle = new Map(); // google sub -> id
   const sessions = new Map(); // tokenHash -> { userId, at }
   const edges = []; // { from, to, status }
   const pub = (u) => ({ id: u.id, username: u.username, games: u.games, wins: u.wins });
@@ -29,6 +30,19 @@ export function createMemoryStore() {
       return id ? { ...users.get(id) } : null;
     },
     async findUserById(id) { const u = users.get(Number(id)); return u ? pub(u) : null; },
+    async findUserByGoogle(sub) { const id = byGoogle.get(sub); return id ? pub(users.get(id)) : null; },
+    async createGoogleUser({ username, sub, email }) {
+      const lc = username.toLowerCase();
+      if (byName.has(lc)) throw new TakenError();
+      if (byGoogle.has(sub)) return pub(users.get(byGoogle.get(sub)));
+      const u = { id: nextId++, username, passHash: null, salt: null, googleSub: sub, email, games: 0, wins: 0 };
+      users.set(u.id, u); byName.set(lc, u.id); byGoogle.set(sub, u.id);
+      return pub(u);
+    },
+    async topPlayers(limit = 10) {
+      return [...users.values()].filter((u) => u.games > 0)
+        .sort((a, b) => b.wins - a.wins || a.games - b.games || a.id - b.id).slice(0, limit).map(pub);
+    },
     async createSession(userId, tokenHash) { sessions.set(tokenHash, { userId, at: Date.now() }); },
     async userBySession(tokenHash) {
       const s = sessions.get(tokenHash);
@@ -102,6 +116,11 @@ const SCHEMA = [
      primary key (user_id, friend_id)
    )`,
   'create index if not exists friendships_friend_idx on friendships (friend_id)',
+  // Google sign-in: accounts may have no password
+  'alter table users add column if not exists google_sub text unique',
+  'alter table users add column if not exists email text',
+  'alter table users alter column pass_hash drop not null',
+  'alter table users alter column salt drop not null',
 ];
 
 export async function createPgStore(connectionString) {
@@ -132,6 +151,33 @@ export async function createPgStore(connectionString) {
     async findUserById(id) {
       const r = await q('select id, username, games, wins from users where id = $1', [id]);
       return r.rows[0] ? row(r.rows[0]) : null;
+    },
+    async findUserByGoogle(sub) {
+      const r = await q('select id, username, games, wins from users where google_sub = $1', [sub]);
+      return r.rows[0] ? row(r.rows[0]) : null;
+    },
+    async createGoogleUser({ username, sub, email }) {
+      try {
+        const r = await q(
+          'insert into users (username, username_lc, google_sub, email) values ($1,$2,$3,$4) returning id, username, games, wins',
+          [username, username.toLowerCase(), sub, email ?? null],
+        );
+        return row(r.rows[0]);
+      } catch (e) {
+        if (e.code === '23505') {
+          const ex = await q('select id, username, games, wins from users where google_sub = $1', [sub]);
+          if (ex.rows[0]) return row(ex.rows[0]);
+          throw new TakenError();
+        }
+        throw e;
+      }
+    },
+    async topPlayers(limit = 10) {
+      const r = await q(
+        'select id, username, games, wins from users where games > 0 order by wins desc, games asc, id asc limit $1',
+        [limit],
+      );
+      return r.rows.map(row);
     },
     async createSession(userId, tokenHash) {
       await q('insert into sessions (token_hash, user_id) values ($1,$2) on conflict do nothing', [tokenHash, userId]);
