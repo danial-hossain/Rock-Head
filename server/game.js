@@ -33,6 +33,7 @@ export class Match {
       this.need = RPS_FORMATS[this.format].wins;
     } else {
       this.phase = 'toss';
+      this.callBy = null; // side that made the call (first come, first served)
       this.hostCall = 'head'; // what the host calls in the toss (guest gets the other)
       this.toss = null; // { sum, result, winner }
       this.chooser = null;
@@ -80,11 +81,12 @@ export class Match {
     return this.#resolveBall(p);
   }
 
-  // Host chooses to call HEAD or TAIL before the toss numbers are picked.
+  // Whoever calls first takes HEAD or TAIL; the other side automatically gets the opposite.
   call(side, v) {
-    if (this.mode !== 'cricket' || this.phase !== 'toss' || side !== 0) return false;
-    if (v !== 'head' && v !== 'tail') return false;
-    this.hostCall = v;
+    if (this.mode !== 'cricket' || this.phase !== 'toss' || this.callBy !== null) return false;
+    if ((side !== 0 && side !== 1) || (v !== 'head' && v !== 'tail')) return false;
+    this.callBy = side;
+    this.hostCall = side === 0 ? v : (v === 'head' ? 'tail' : 'head');
     return true;
   }
 
@@ -165,6 +167,7 @@ export class Match {
       ...base,
       toss: this.toss,
       hostCall: this.hostCall,
+      callBy: this.callBy,
       chooser: this.chooser,
       innings: this.innings,
       batter: this.batter,

@@ -105,12 +105,12 @@ export class Room {
     const ms = kind === 'choose' ? CHOOSE_MS : kind === 'call' ? CALL_MS : PICK_MS;
     this.deadline = Date.now() + ms;
     this.emit('turn', { kind, phase: m.phase, ms, state: m.snapshot(), chooser: m.chooser });
-    this.turnTimer = this.later(ms, () => (kind === 'choose' ? this.autoChoose() : kind === 'call' ? this.doCall(0, Math.random() < 0.5 ? 'head' : 'tail') : this.resolveTurn()));
+    this.turnTimer = this.later(ms, () => (kind === 'choose' ? this.autoChoose() : kind === 'call' ? this.doCall(rnd(2), Math.random() < 0.5 ? 'head' : 'tail') : this.resolveTurn()));
     // bots act after a short human-like delay
     this.players.forEach((p, side) => {
       if (!p.bot) return;
-      this.later(350 + rnd(900), () => {
-        if (kind === 'call') { if (side === 0) this.doCall(0, Math.random() < 0.5 ? 'head' : 'tail'); }
+      this.later(kind === 'call' ? 3000 + rnd(2000) : 350 + rnd(900), () => {
+        if (kind === 'call') this.doCall(side, Math.random() < 0.5 ? 'head' : 'tail');
         else if (kind === 'choose') { if (m.chooser === side) this.doChoose(side, Math.random() < 0.5 ? 'bat' : 'bowl'); }
         else this.doPick(side, m.randomPick());
       });
@@ -131,7 +131,7 @@ export class Room {
     this.called = true;
     clearTimeout(this.turnTimer);
     this.timers.delete(this.turnTimer);
-    this.emit('called', { call: what, state: m.snapshot() });
+    this.emit('called', { by: side, call: what, state: m.snapshot() });
     this.later(1000, () => this.beginTurn());
   }
 

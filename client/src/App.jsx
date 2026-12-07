@@ -100,9 +100,12 @@ export default function App() {
     });
     on('locked', (d) => setG((s) => { if (!s) return s; const l = [...s.locked]; l[d.side] = true; return { ...s, locked: l }; }));
     on('called', (d) => {
-      const host = sideRef.current === 0;
-      const mine = host ? d.call : d.call === 'head' ? 'tail' : 'head';
-      upd({ shown: d.state, turn: null, banner: { text: `তোমার ডাক: ${mine === 'head' ? 'HEAD' : 'TAIL'}`, kind: 'info' } });
+      const iCalled = d.by === sideRef.current;
+      const hostIsMe = sideRef.current === 0;
+      const hostCall = d.state.hostCall;
+      const mine = hostIsMe ? hostCall : hostCall === 'head' ? 'tail' : 'head';
+      const nm = (c) => (c === 'head' ? 'HEAD' : 'TAIL');
+      upd({ shown: d.state, turn: null, banner: { text: `${iCalled ? 'তুমি' : 'প্রতিপক্ষ'} ${nm(iCalled ? mine : mine === 'head' ? 'tail' : 'head')} নিয়েছে`, kind: 'info', callInfo: `তোমার: ${nm(mine)} · প্রতিপক্ষের: ${nm(mine === 'head' ? 'tail' : 'head')}` } });
     });
     on('chosen', (d) => {
       const who = d.side === sideRef.current ? 'তুমি' : 'প্রতিপক্ষ';
@@ -585,7 +588,7 @@ function GameHud({ g, side, me, opp, secs, left, pick, leave, muted, toggleMute 
           {g.toss.done ? (
             <>যোগফল {g.toss.sum} → <b>{g.toss.result === 'head' ? 'HEAD' : 'TAIL'}</b><br />
               {g.toss.winner === side ? 'টস জিতেছ!' : `${opp} টস জিতেছে`}<br />
-              <small>{(s.hostCall ?? 'head') === 'head' ? 'হোস্ট = Head, অতিথি = Tail' : 'হোস্ট = Tail, অতিথি = Head'}</small></>
+              <small>তোমার: {((side === 0) === ((s.hostCall ?? 'head') === 'head')) ? 'Head' : 'Tail'}</small></>
           ) : (
             <>{g.toss.n}: <b>{g.toss.n % 2 === 1 ? 'Head' : 'Tail'}</b></>
           )}
@@ -594,16 +597,12 @@ function GameHud({ g, side, me, opp, secs, left, pick, leave, muted, toggleMute 
 
       {calling && (
         <div className="banner choose">
-          {side === 0 ? (
-            <>
-              <div>টস: তুমি কী ডাকবে?</div>
-              <div className="grid2">
-                <button className="btn" onClick={() => socket.emit('call', 'head')}>🪙 Head</button>
-                <button className="btn alt" onClick={() => socket.emit('call', 'tail')}>🪙 Tail</button>
-              </div>
-              <small>{secs}s</small>
-            </>
-          ) : <div>{opp} Head না Tail ডাকছে… ({secs}s)</div>}
+          <div>টস: আগে যে বেছে নেবে সে পাবে, অন্যজন উল্টোটা</div>
+          <div className="grid2">
+            <button className="btn" onClick={() => socket.emit('call', 'head')}>🪙 Head</button>
+            <button className="btn alt" onClick={() => socket.emit('call', 'tail')}>🪙 Tail</button>
+          </div>
+          <small>{secs}s</small>
         </div>
       )}
 
@@ -625,6 +624,7 @@ function GameHud({ g, side, me, opp, secs, left, pick, leave, muted, toggleMute 
       {g.banner && !g.over && (
         <div className={`banner ${g.banner.kind}`}>
           {g.banner.text}
+          {g.banner.callInfo && <small>{g.banner.callInfo}</small>}
           {g.banner.picks && (
             <small>
               {isRps
