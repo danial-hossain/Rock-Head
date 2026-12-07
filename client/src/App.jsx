@@ -14,13 +14,32 @@ const CRICKET_FORMATS = [
   ['o1', '১ ওভার (৬ বল)'],
   ['o2', '২ ওভার (১২ বল)'],
   ['o5', '৫ ওভার (৩০ বল)'],
-  ['unl', 'আনলিমিটেড (১ উইকেট)'],
+  ['unl', 'আনলিমিটেড বল'],
 ];
 const RPS_FORMATS = [
   ['b3', 'বেস্ট অফ ৩'],
   ['b5', 'বেস্ট অফ ৫'],
 ];
 const FORMATS = { cricket: CRICKET_FORMATS, rps: RPS_FORMATS };
+const WICKETS = [1, 2, 3, 5];
+const BN_DIGITS = '০১২৩৪৫৬৭৮৯';
+const bn = (n) => String(n).replace(/\d/g, (d) => BN_DIGITS[d]);
+
+// segmented picker: wickets per innings (hand cricket only)
+function WicketPicker({ value, onChange, disabled }) {
+  return (
+    <div className="wk-field">
+      <span>উইকেট</span>
+      <div className="wk-seg" role="radiogroup" aria-label="প্রতি ইনিংসে উইকেট">
+        {WICKETS.map((w) => (
+          <button key={w} type="button" role="radio" aria-checked={value === w} disabled={disabled}
+            className={value === w ? 'on' : ''} onClick={() => onChange(w)}>{bn(w)}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+const wicketText = (w) => `${bn(w ?? 1)} উইকেট`;
 const MODE_NAMES = { cricket: 'হ্যান্ড ক্রিকেট (Head-Tail)', rps: 'রক পেপার সিজার' };
 const RPS_ICON = { R: '✊', P: '✋', S: '✌️' };
 const RPS_NAME = { R: 'রক', P: 'পেপার', S: 'সিজার' };
@@ -366,7 +385,7 @@ export default function App() {
 }
 
 // ---------------------------------------------------------------------------
-function ModeFormat({ mode, format, setMode, setFormat }) {
+function ModeFormat({ mode, format, setMode, setFormat, wickets, setWickets }) {
   return (
     <>
       <div className="seg">
@@ -379,6 +398,7 @@ function ModeFormat({ mode, format, setMode, setFormat }) {
       <select value={format} onChange={(e) => setFormat(e.target.value)}>
         {FORMATS[mode].map(([k, label]) => <option key={k} value={k}>{label}</option>)}
       </select>
+      {mode === 'cricket' && setWickets && <WicketPicker value={wickets ?? 1} onChange={setWickets} />}
     </>
   );
 }
@@ -520,6 +540,8 @@ function Home({
   const [name, setName] = useState(saved('rh_name', ''));
   const [mode, setMode] = useState('cricket');
   const [format, setFormat] = useState('o2');
+  const [wickets, setWicketsRaw] = useState(() => Number(saved('rh_wk', '1')) || 1);
+  const setWickets = (w) => { setWicketsRaw(w); save('rh_wk', String(w)); };
   const [helpOpen, setHelpOpen] = useState(false);
   const urlCode = new URLSearchParams(window.location.search).get('room') ?? '';
   const [code, setCode] = useState(urlCode.toUpperCase());
@@ -537,7 +559,7 @@ function Home({
     sfx.unlock();
     setMsg('');
     if (!user) save('rh_name', name);
-    socket.emit(ev, { name: shown || 'প্লেয়ার', mode, format, ...extra });
+    socket.emit(ev, { name: shown || 'প্লেয়ার', mode, format, wickets: mode === 'cricket' ? wickets : undefined, ...extra });
   };
   return (
     <div className="home2">
@@ -595,6 +617,7 @@ function Home({
           <label className="format-field"><span>ফরম্যাট</span><select value={format} onChange={(e) => setFormat(e.target.value)} aria-label="ফরম্যাট">
             {FORMATS[mode].map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select></label>
+          {mode === 'cricket' && <WicketPicker value={wickets} onChange={setWickets} />}
           <button className="cta" onClick={() => go('random')}>দ্রুত খেলো<small>অনলাইনের র‍্যান্ডম খেলোয়াড়ের সাথে · সাথে সাথে শুরু</small></button>
           <div className="divider"><span>অথবা</span></div>
           <div className="grid2">
@@ -662,7 +685,7 @@ function Lobby({ room, side, leave }) {
   const copy = async () => {
     try { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* ignore */ }
   };
-  const set = (p) => socket.emit('settings', { mode: room.mode, format: room.format, ...p });
+  const set = (p) => socket.emit('settings', { mode: room.mode, format: room.format, wickets: room.wickets, ...p });
   return (
     <div className="panel">
       <h2>রুম কোড</h2>
@@ -681,13 +704,14 @@ function Lobby({ room, side, leave }) {
             mode={room.mode} format={room.format}
             setMode={(m) => set({ mode: m, format: defaultFormat(m) })}
             setFormat={(f) => set({ format: f })}
+            wickets={room.wickets} setWickets={(w) => set({ wickets: w })}
           />
           <button className="btn" disabled={room.players.length < 2} onClick={() => socket.emit('start')}>
             {room.players.length < 2 ? 'বন্ধুর জন্য অপেক্ষা…' : 'খেলা শুরু করো'}
           </button>
         </>
       ) : (
-        <p className="muted">{MODE_NAMES[room.mode]} · {FORMATS[room.mode].find(([k]) => k === room.format)?.[1]}<br />হোস্ট শুরু করার অপেক্ষা…</p>
+        <p className="muted">{MODE_NAMES[room.mode]} · {FORMATS[room.mode].find(([k]) => k === room.format)?.[1]}{room.mode === 'cricket' ? ` · ${wicketText(room.wickets)}` : ''}<br />হোস্ট শুরু করার অপেক্ষা…</p>
       )}
       <button className="btn ghost" onClick={leave}>বের হও</button>
     </div>
@@ -716,14 +740,14 @@ function Scoreboard({ s, side, me, opp }) {
           <>
             <b>{nameOf(batting)}</b> ব্যাট করছে<br />
             <span className="big">{s.runs}/{s.wickets}</span>{' '}
-            <span className="muted">({oversText(s.balls)}{s.maxBalls ? `/${s.maxBalls / 6}` : ''} ওভার)</span>
+            <span className="muted">({oversText(s.balls)}{s.maxBalls ? `/${s.maxBalls / 6}` : ''} ওভার{(s.maxWickets ?? 1) > 1 ? ` · ${wicketText(s.maxWickets)}` : ''})</span>
           </>
         )}
       </div>
       <div className="mid">
         {s.batter === null ? 'কে ব্যাট করবে?' : s.innings === 1 ? 'ইনিংস ১' : (
           <>ইনিংস ২<br />টার্গেট {s.target}<br />
-            {Math.max(0, s.target - s.runs)} রান লাগবে{s.maxBalls ? ` · ${s.maxBalls - s.balls} বল` : ''}
+            {Math.max(0, s.target - s.runs)} রান লাগবে{s.maxBalls ? ` · ${s.maxBalls - s.balls} বল` : ''}{(s.maxWickets ?? 1) > 1 ? ` · ${(s.maxWickets ?? 1) - s.wickets} উইকেট বাকি` : ''}
           </>
         )}
       </div>

@@ -1,4 +1,4 @@
-import { Match, defaultFormat, validFormat } from './game.js';
+import { Match, defaultFormat, normWickets, validFormat } from './game.js';
 
 export const PICK_MS = 3000;
 export const CHOOSE_MS = 10000;
@@ -13,11 +13,12 @@ export const cleanName = (n, fallback = 'প্লেয়ার') => {
 };
 
 export class Room {
-  constructor(io, code, { mode = 'cricket', format, onClose, hooks, clanBattle = false } = {}) {
+  constructor(io, code, { mode = 'cricket', format, wickets, onClose, hooks, clanBattle = false } = {}) {
     this.io = io;
     this.code = code;
     this.mode = mode === 'rps' ? 'rps' : 'cricket';
     this.format = validFormat(this.mode, format) ? format : defaultFormat(this.mode);
+    this.wickets = normWickets(wickets);
     this.players = []; // { socket|null, name, bot, userId }
     this.status = 'lobby'; // lobby | playing | ended
     this.match = null;
@@ -45,7 +46,7 @@ export class Room {
   get full() { return this.players.length === 2; }
   roomInfo() {
     return {
-      code: this.code, mode: this.mode, format: this.format, status: this.status,
+      code: this.code, mode: this.mode, format: this.format, wickets: this.wickets, status: this.status,
       clanBattle: this.clanBattle,
       players: this.players.map((p, i) => ({
         side: i,
@@ -96,10 +97,11 @@ export class Room {
     this.players.push({ socket: null, name: 'কম্পিউটার', bot: true, userId: null });
     this.broadcastInfo();
   }
-  setSettings(socket, { mode, format }) {
+  setSettings(socket, { mode, format, wickets }) {
     if (this.sideOf(socket) !== 0 || this.status !== 'lobby') return;
     if (mode === 'rps' || mode === 'cricket') this.mode = mode;
     this.format = validFormat(this.mode, format) ? format : defaultFormat(this.mode);
+    if (wickets !== undefined) this.wickets = normWickets(wickets);
     this.broadcastInfo();
   }
   leave(socket) {
@@ -141,7 +143,7 @@ export class Room {
   begin() {
     this.status = 'playing';
     this.rematch.clear();
-    this.match = new Match({ mode: this.mode, format: this.format });
+    this.match = new Match({ mode: this.mode, format: this.format, wickets: this.wickets });
     this.called = false;
     this.startedAt = Date.now();
     this.autoPicks = [0, 0];
@@ -262,9 +264,9 @@ export class Lobby {
     this.rooms.set(room.code, room);
     return room;
   }
-  create(socket, { name, mode, format, clanBattle = false }) {
+  create(socket, { name, mode, format, wickets, clanBattle = false }) {
     this.detach(socket);
-    const room = this.createRoom({ mode, format, clanBattle: Boolean(clanBattle) });
+    const room = this.createRoom({ mode, format, wickets, clanBattle: Boolean(clanBattle) });
     room.addHuman(socket, name);
     return room;
   }
@@ -275,24 +277,25 @@ export class Lobby {
     if (room.full || room.status !== 'lobby') return socket.emit('err', 'রুম ভর্তি বা খেলা চলছে');
     room.addHuman(socket, name);
   }
-  bot(socket, { name, mode, format }) {
+  bot(socket, { name, mode, format, wickets }) {
     this.detach(socket);
-    const room = this.createRoom({ mode, format });
+    const room = this.createRoom({ mode, format, wickets });
     room.addHuman(socket, name);
     room.addBot();
     room.begin();
   }
-  random(socket, { name, mode, format }) {
+  random(socket, { name, mode, format, wickets }) {
     this.detach(socket);
     mode = mode === 'rps' ? 'rps' : 'cricket';
     format = validFormat(mode, format) ? format : defaultFormat(mode);
-    const key = `${mode}:${format}`;
+    wickets = mode === 'rps' ? 1 : normWickets(wickets);
+    const key = `${mode}:${format}:${wickets}`;
     const q = (this.queues.get(key) ?? []).filter((e) => e.socket.connected);
     if (q.length) {
       const other = q.shift();
       this.queues.set(key, q);
       other.socket.data.queueKey = null;
-      const room = this.createRoom({ mode, format });
+      const room = this.createRoom({ mode, format, wickets });
       room.addHuman(other.socket, other.name);
       room.addHuman(socket, name);
       room.begin();

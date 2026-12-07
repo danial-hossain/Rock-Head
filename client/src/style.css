@@ -442,3 +442,11 @@ button, .btn, .hchip, .icon, .key { touch-action:manipulation; }
   .friends-page-drawer .frow { flex-wrap:wrap; }
   .friends-page-drawer .fi { flex-basis:calc(100% - 60px); }
 }
+
+/* wickets per innings picker */
+.wk-field { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.wk-field > span { font-size:.85rem; color:var(--mut); font-weight:600; }
+.wk-seg { display:flex; gap:6px; }
+.wk-seg button { min-width:42px; height:38px; border-radius:10px; border:1px solid #ffffff26; background:#141d33; color:var(--txt); font:inherit; font-weight:700; font-size:1rem; cursor:pointer; transition:.15s; }
+.wk-seg button:hover:not(:disabled) { border-color:#ffb53399; }
+.wk-seg button.on { background:linear-gradient(180deg,#ffc34d,#ff9a2e); color:#1a1205; border-color:#ffb533; box-shadow:0 4px 14px #ff9a2e55; }

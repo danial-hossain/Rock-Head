@@ -5,9 +5,14 @@ export const CRICKET_FORMATS = {
   o1: { label: '1 ওভার', balls: 6 },
   o2: { label: '2 ওভার', balls: 12 },
   o5: { label: '5 ওভার', balls: 30 },
-  unl: { label: 'আনলিমিটেড (১ উইকেট)', balls: Infinity },
+  unl: { label: 'আনলিমিটেড বল', balls: Infinity },
 };
 export const RPS_FORMATS = { b3: { label: 'বেস্ট অফ ৩', wins: 2 }, b5: { label: 'বেস্ট অফ ৫', wins: 3 } };
+
+// wickets per innings (cricket): the innings ends when this many batters are out
+export const WICKET_CHOICES = [1, 2, 3, 5];
+export const validWickets = (w) => WICKET_CHOICES.includes(Number(w));
+export const normWickets = (w) => (validWickets(w) ? Number(w) : 1);
 
 export const defaultFormat = (mode) => (mode === 'rps' ? 'b3' : 'o2');
 export const validFormat = (mode, f) => (mode === 'rps' ? f in RPS_FORMATS : f in CRICKET_FORMATS);
@@ -16,9 +21,10 @@ const other = (s) => 1 - s;
 const RPS_BEATS = { R: 'S', S: 'P', P: 'R' };
 
 export class Match {
-  constructor({ mode = 'cricket', format } = {}) {
+  constructor({ mode = 'cricket', format, wickets } = {}) {
     this.mode = mode;
     this.format = validFormat(mode, format) ? format : defaultFormat(mode);
+    this.maxWickets = mode === 'rps' ? null : normWickets(wickets);
     this.reset();
   }
 
@@ -118,7 +124,7 @@ export class Match {
     if (out) this.wickets += 1; else this.runs += bat;
 
     let inningsOver = false;
-    if (out) inningsOver = true;
+    if (this.wickets >= this.maxWickets) inningsOver = true;
     if (this.balls >= this.maxBalls) inningsOver = true;
     if (this.innings === 2 && this.runs >= this.target) inningsOver = true;
 
@@ -174,6 +180,7 @@ export class Match {
       runs: this.runs,
       balls: this.balls,
       wickets: this.wickets,
+      maxWickets: this.maxWickets,
       maxBalls: Number.isFinite(this.maxBalls) ? this.maxBalls : null,
       scores: [...this.scores],
       target: this.target,

@@ -167,7 +167,7 @@ io.on('connection', (socket) => {
       return social.notice(socket, 'সে তোমার ক্ল্যানের সদস্য নয়', 'warn');
     }
     if (!social.isOnline(targetId)) return social.notice(socket, 'খেলোয়াড় এখন অনলাইনে নেই', 'warn');
-    lobby.create(socket, { name: me.username, mode: d.mode, format: d.format, clanBattle: true });
+    lobby.create(socket, { name: me.username, mode: d.mode, format: d.format, wickets: d.wickets, clanBattle: true });
     await social.invite(socket, { id: targetId, clanBattle: true });
   });
   socket.on('sync', () => {

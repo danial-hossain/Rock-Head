@@ -128,3 +128,21 @@ test('toss call: first caller takes their pick, the other gets the opposite', ()
   h.lock(0, 1); h.lock(1, 2); // sum 3 = head -> guest wins
   assert.equal(h.resolve().winner, 1);
 });
+
+test('cricket: chosen wickets per innings; innings ends only at the last wicket', () => {
+  const m = new Match({ mode: 'cricket', format: 'unl', wickets: 3 });
+  assert.equal(m.maxWickets, 3);
+  m.lock(0, 2); m.lock(1, 3); m.resolve(); // toss
+  m.choose(m.chooser, 'bat');
+  const bat = m.batter;
+  const bowl = 1 - bat;
+  const ball = (b, w) => { m.lock(bat, b); m.lock(bowl, w); return m.resolve(); };
+  ball(4, 1); // 4 runs
+  let r = ball(2, 2); assert.equal(r.out, true); assert.ok(!r.inningsOver); // 1 down
+  ball(6, 0); // 6 more
+  r = ball(5, 5); assert.ok(!r.inningsOver); // 2 down
+  assert.equal(m.snapshot().wickets, 2); assert.equal(m.snapshot().maxWickets, 3);
+  r = ball(1, 1); assert.equal(r.inningsOver, true); // all 3 out
+  assert.equal(m.target, 11);
+  assert.equal(new Match({ mode: 'cricket', wickets: 99 }).maxWickets, 1); // invalid -> 1
+});
