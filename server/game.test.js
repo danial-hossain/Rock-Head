@@ -110,3 +110,15 @@ test('autoFill gives valid random picks', () => {
   r.autoFill(() => 0.5);
   assert.ok(['R', 'P', 'S'].includes(r.picks[0]));
 });
+
+test('toss call: host can call tail, winner follows the call; guest cannot call', () => {
+  const m = new Match({ mode: 'cricket', format: 'o1' });
+  assert.equal(m.call(1, 'tail'), false);
+  assert.equal(m.call(0, 'edge'), false);
+  assert.equal(m.call(0, 'tail'), true);
+  m.lock(0, 1); m.lock(1, 2); // sum 3 = head -> host called tail -> guest wins
+  const r = m.resolve();
+  assert.equal(r.result, 'head');
+  assert.equal(r.winner, 1);
+  assert.equal(m.chooser, 1);
+});

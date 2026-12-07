@@ -2,6 +2,7 @@ import { Match, defaultFormat, validFormat } from './game.js';
 
 export const PICK_MS = 3000;
 export const CHOOSE_MS = 10000;
+export const CALL_MS = 8000;
 const REVEAL_MS = { toss: 6200, other: 3800 };
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I / O
 const rnd = (n) => Math.floor(Math.random() * n);
@@ -92,6 +93,7 @@ export class Room {
     this.status = 'playing';
     this.rematch.clear();
     this.match = new Match({ mode: this.mode, format: this.format });
+    this.called = false;
     this.emit('started', { ...this.roomInfo(), state: this.match.snapshot() });
     this.later(900, () => this.beginTurn());
   }
@@ -99,16 +101,17 @@ export class Room {
   beginTurn() {
     const m = this.match;
     if (m.phase === 'over') return;
-    const kind = m.phase === 'tosschoice' ? 'choose' : 'pick';
-    const ms = kind === 'choose' ? CHOOSE_MS : PICK_MS;
+    const kind = m.phase === 'tosschoice' ? 'choose' : (m.mode === 'cricket' && m.phase === 'toss' && !this.called) ? 'call' : 'pick';
+    const ms = kind === 'choose' ? CHOOSE_MS : kind === 'call' ? CALL_MS : PICK_MS;
     this.deadline = Date.now() + ms;
     this.emit('turn', { kind, phase: m.phase, ms, state: m.snapshot(), chooser: m.chooser });
-    this.turnTimer = this.later(ms, () => (kind === 'choose' ? this.autoChoose() : this.resolveTurn()));
+    this.turnTimer = this.later(ms, () => (kind === 'choose' ? this.autoChoose() : kind === 'call' ? this.doCall(0, Math.random() < 0.5 ? 'head' : 'tail') : this.resolveTurn()));
     // bots act after a short human-like delay
     this.players.forEach((p, side) => {
       if (!p.bot) return;
       this.later(350 + rnd(900), () => {
-        if (kind === 'choose') { if (m.chooser === side) this.doChoose(side, Math.random() < 0.5 ? 'bat' : 'bowl'); }
+        if (kind === 'call') { if (side === 0) this.doCall(0, Math.random() < 0.5 ? 'head' : 'tail'); }
+        else if (kind === 'choose') { if (m.chooser === side) this.doChoose(side, Math.random() < 0.5 ? 'bat' : 'bowl'); }
         else this.doPick(side, m.randomPick());
       });
     });
@@ -116,10 +119,20 @@ export class Room {
 
   doPick(side, value) {
     const m = this.match;
-    if (this.status !== 'playing' || !m || m.phase === 'tosschoice' || m.phase === 'over') return;
+    if (this.status !== 'playing' || !m || m.phase === 'tosschoice' || m.phase === 'over' || (m.mode === 'cricket' && m.phase === 'toss' && !this.called)) return;
     if (!m.lock(side, value)) return;
     this.emit('locked', { side });
     if (m.bothLocked()) { clearTimeout(this.turnTimer); this.timers.delete(this.turnTimer); this.later(250, () => this.resolveTurn()); }
+  }
+
+  doCall(side, what) {
+    const m = this.match;
+    if (this.status !== 'playing' || !m || this.called || !m.call(side, what)) return;
+    this.called = true;
+    clearTimeout(this.turnTimer);
+    this.timers.delete(this.turnTimer);
+    this.emit('called', { call: what, state: m.snapshot() });
+    this.later(1000, () => this.beginTurn());
   }
 
   doChoose(side, what) {
@@ -137,7 +150,7 @@ export class Room {
 
   resolveTurn() {
     const m = this.match;
-    if (this.status !== 'playing' || !m || m.phase === 'tosschoice' || m.phase === 'over') return;
+    if (this.status !== 'playing' || !m || m.phase === 'tosschoice' || m.phase === 'over' || (m.mode === 'cricket' && m.phase === 'toss' && !this.called)) return;
     if (this.resolving) return;
     this.resolving = true;
     m.autoFill();

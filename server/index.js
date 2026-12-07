@@ -64,6 +64,7 @@ io.on('connection', (socket) => {
   socket.on('cancelRandom', () => lobby.dequeue(socket));
   socket.on('settings', (d = {}) => room()?.setSettings(socket, d));
   socket.on('start', () => room()?.start(socket));
+  socket.on('call', (v) => { const r = room(); if (r) r.doCall(r.sideOf(socket), v); });
   socket.on('pick', (value) => { const r = room(); if (r) r.doPick(r.sideOf(socket), value); });
   socket.on('choose', (what) => { const r = room(); if (r) r.doChoose(r.sideOf(socket), what); });
   socket.on('rematch', () => room()?.voteRematch(socket));

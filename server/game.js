@@ -1,5 +1,5 @@
 // Pure game rules for Rock-Head. No timers, no sockets: easy to test.
-// side 0 = host (calls HEAD in the toss), side 1 = guest (calls TAIL).
+// side 0 = host (calls HEAD or TAIL in the toss, default HEAD), side 1 = guest (gets the other).
 
 export const CRICKET_FORMATS = {
   o1: { label: '1 ওভার', balls: 6 },
@@ -33,6 +33,7 @@ export class Match {
       this.need = RPS_FORMATS[this.format].wins;
     } else {
       this.phase = 'toss';
+      this.hostCall = 'head'; // what the host calls in the toss (guest gets the other)
       this.toss = null; // { sum, result, winner }
       this.chooser = null;
       this.innings = 1;
@@ -79,10 +80,18 @@ export class Match {
     return this.#resolveBall(p);
   }
 
+  // Host chooses to call HEAD or TAIL before the toss numbers are picked.
+  call(side, v) {
+    if (this.mode !== 'cricket' || this.phase !== 'toss' || side !== 0) return false;
+    if (v !== 'head' && v !== 'tail') return false;
+    this.hostCall = v;
+    return true;
+  }
+
   #resolveToss(p) {
     const sum = p[0] + p[1];
     const result = sum % 2 === 1 ? 'head' : 'tail'; // 1:Head 2:Tail 3:Head ...
-    const winner = result === 'head' ? 0 : 1;
+    const winner = result === this.hostCall ? 0 : 1;
     this.toss = { sum, result, winner };
     this.chooser = winner;
     this.phase = 'tosschoice';
@@ -155,6 +164,7 @@ export class Match {
     return {
       ...base,
       toss: this.toss,
+      hostCall: this.hostCall,
       chooser: this.chooser,
       innings: this.innings,
       batter: this.batter,

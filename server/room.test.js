@@ -30,8 +30,15 @@ test('vs bot: toss, choose, a ball resolves; bot never blocks', async () => {
   assert.equal(me.events('joined')[0].side, 0);
   await wait(1100);
   let turn = me.events('turn')[0];
-  assert.equal(turn.kind, 'pick'); assert.equal(turn.phase, 'toss');
+  assert.equal(turn.kind, 'call'); // host calls Head or Tail first
   const room = me.data.room;
+  room.doPick(0, 3); // picks are ignored until the call is made
+  assert.equal(room.match.picks[0], null);
+  room.doCall(0, 'tail');
+  assert.equal(me.events('called')[0].call, 'tail');
+  await wait(1200);
+  turn = me.events('turn').at(-1);
+  assert.equal(turn.kind, 'pick'); assert.equal(turn.phase, 'toss');
   room.doPick(0, 3);
   await wait(1700); // bot picks within ~1.25s, then 250ms
   const reveal = me.events('reveal')[0];

@@ -99,6 +99,11 @@ export default function App() {
       }));
     });
     on('locked', (d) => setG((s) => { if (!s) return s; const l = [...s.locked]; l[d.side] = true; return { ...s, locked: l }; }));
+    on('called', (d) => {
+      const host = sideRef.current === 0;
+      const mine = host ? d.call : d.call === 'head' ? 'tail' : 'head';
+      upd({ shown: d.state, turn: null, banner: { text: `তোমার ডাক: ${mine === 'head' ? 'HEAD' : 'TAIL'}`, kind: 'info' } });
+    });
     on('chosen', (d) => {
       const who = d.side === sideRef.current ? 'তুমি' : 'প্রতিপক্ষ';
       upd({ shown: d.state, turn: null, banner: { text: `${who} ${d.what === 'bat' ? 'ব্যাট' : 'বল'} করবে`, kind: 'info' } });
@@ -145,7 +150,7 @@ export default function App() {
     });
     on('rematchVote', (d) => upd({ rematch: d.sides }));
     on('opponentLeft', () => toHome('প্রতিপক্ষ চলে গেছে'));
-    return () => ['connect', 'disconnect', 'err', 'searching', 'joined', 'room', 'started', 'turn', 'locked', 'chosen', 'reveal', 'over', 'rematchVote', 'opponentLeft', 'online']
+    return () => ['connect', 'disconnect', 'err', 'searching', 'joined', 'room', 'started', 'turn', 'locked', 'called', 'chosen', 'reveal', 'over', 'rematchVote', 'opponentLeft', 'online']
       .forEach((e) => socket.off(e));
   }, [later, clearLater, toHome]);
 
@@ -259,7 +264,7 @@ function ModeFormat({ mode, format, setMode, setFormat }) {
     <>
       <div className="seg">
         {['cricket', 'rps'].map((m) => (
-          <button key={m} className={mode === m ? 'on' : ''} onClick={() => { setMode(m); setFormat(defaultFormat(m)); }}>
+          <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>
             {MODE_NAMES[m]}
           </button>
         ))}
@@ -546,6 +551,7 @@ function GameHud({ g, side, me, opp, secs, left, pick, leave, muted, toggleMute 
   const turn = g.turn;
   const isRps = s.mode === 'rps';
   const picking = turn?.kind === 'pick';
+  const calling = turn?.kind === 'call';
   const choosing = turn?.kind === 'choose';
   const iChoose = choosing && turn.chooser === side;
   const progress = turn ? Math.min(1, left / turn.ms) : 0;
@@ -573,16 +579,31 @@ function GameHud({ g, side, me, opp, secs, left, pick, leave, muted, toggleMute 
         </div>
       )}
 
-      {isToss && s.phase === 'toss' && !g.toss && !picking && <div className="banner info">টস…</div>}
+      {isToss && s.phase === 'toss' && !g.toss && !picking && !calling && !g.banner && <div className="banner info">টস…</div>}
       {isToss && g.toss && (
         <div className="banner info toss">
           {g.toss.done ? (
             <>যোগফল {g.toss.sum} → <b>{g.toss.result === 'head' ? 'HEAD' : 'TAIL'}</b><br />
               {g.toss.winner === side ? 'টস জিতেছ!' : `${opp} টস জিতেছে`}<br />
-              <small>হোস্ট = Head, অতিথি = Tail</small></>
+              <small>{(s.hostCall ?? 'head') === 'head' ? 'হোস্ট = Head, অতিথি = Tail' : 'হোস্ট = Tail, অতিথি = Head'}</small></>
           ) : (
             <>{g.toss.n}: <b>{g.toss.n % 2 === 1 ? 'Head' : 'Tail'}</b></>
           )}
+        </div>
+      )}
+
+      {calling && (
+        <div className="banner choose">
+          {side === 0 ? (
+            <>
+              <div>টস: তুমি কী ডাকবে?</div>
+              <div className="grid2">
+                <button className="btn" onClick={() => socket.emit('call', 'head')}>🪙 Head</button>
+                <button className="btn alt" onClick={() => socket.emit('call', 'tail')}>🪙 Tail</button>
+              </div>
+              <small>{secs}s</small>
+            </>
+          ) : <div>{opp} Head না Tail ডাকছে… ({secs}s)</div>}
         </div>
       )}
 
